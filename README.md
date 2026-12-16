@@ -78,6 +78,30 @@ Horizon is distributed under the [GNU General Public License v3.0](LICENSE). Thi
 
 Catalog data is derived from [VitaDB](https://github.com/VitaSmith/VitaDB), [PSVitaAlive](https://github.com/VegettoSan/PSVitaAlive), and Wikidata. FTP support uses [libftpvita](https://github.com/xerpi/libftpvita). Attribution and modification details are included in the repository notices.
 
+## Thanks
+
+Horizon builds on the work of these projects and their contributors.
+
+| Project | Authors / contributors | Package or source |
+| --- | --- | --- |
+| [SDL2](https://github.com/libsdl-org/SDL) | SDL contributors | [2.32.8 release](https://github.com/libsdl-org/SDL/releases/tag/release-2.32.8) |
+| [VitaSDK](https://github.com/vitasdk) | VitaSDK contributors | [Toolchain](https://github.com/vitasdk/vita-toolchain) |
+| [libftpvita](https://github.com/xerpi/libftpvita) | Sergi Granell (xerpi) | [Source](https://github.com/xerpi/libftpvita) |
+| [stb_image](https://github.com/nothings/stb) | Sean Barrett and contributors | [Header](https://github.com/nothings/stb/blob/master/stb_image.h) |
+| [curl](https://github.com/curl/curl) | Daniel Stenberg and contributors | [Releases](https://github.com/curl/curl/releases) |
+| [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) | Mbed TLS contributors | [Releases](https://github.com/Mbed-TLS/mbedtls/releases) |
+| [zlib](https://github.com/madler/zlib) | Jean-loup Gailly and Mark Adler | [Releases](https://github.com/madler/zlib/releases) |
+| [Zstandard](https://github.com/facebook/zstd) | Meta and contributors | [Releases](https://github.com/facebook/zstd/releases) |
+| [SQLite](https://github.com/sqlite/sqlite) | SQLite authors | [Source](https://github.com/sqlite/sqlite) |
+| [Open Sans](https://github.com/googlefonts/opensans) | Open Sans Project Authors | [Font source](https://github.com/googlefonts/opensans) |
+| [VitaDB Downloader](https://github.com/Rinnegatamante/VitaDB-Downloader) | Rinnegatamante and contributors | [Source](https://github.com/Rinnegatamante/VitaDB-Downloader) |
+| [VitaShell](https://github.com/TheOfficialFloW/VitaShell) | TheOfficialFloW and contributors | [Source](https://github.com/TheOfficialFloW/VitaShell) |
+| [SHA-1 implementation](https://github.com/B-Con/crypto-algorithms) | Brad Conte | [Source](https://github.com/B-Con/crypto-algorithms/blob/master/sha1.c) |
+| [VitaDB](https://github.com/VitaSmith/VitaDB) | VitaDB contributors | [Catalog](https://github.com/VitaSmith/VitaDB) |
+| [PSVitaAlive](https://github.com/VegettoSan/PSVitaAlive) | VegettoSan and contributors | [Catalog](https://github.com/VegettoSan/PSVitaAlive) |
+
+Catalog data also uses [Wikidata](https://www.wikidata.org/). See the individual license and attribution notices for details.
+
 ## Author
 
 iamkuper
