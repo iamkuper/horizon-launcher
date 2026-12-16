@@ -87,6 +87,10 @@ if (!redraw) {
     }
     if (ftp.uploading)
         limitWait(ftp.statsAt + 500);
+#ifdef __vita__
+    if (ftpPackageScanAt && !SDL_TICKS_PASSED(now, ftpPackageScanAt))
+        limitWait(ftpPackageScanAt);
+#endif
     if (bgTask.active && !screenDimmed)
         limitWait(now + (33 - now % 33));
     if (!screenDimmed && dimDelay)

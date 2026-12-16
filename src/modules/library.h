@@ -788,6 +788,8 @@ struct LibraryLoader {
     bool ready = false;
     std::string library, cachePath, catalogPath, homebrewCatalogPath;
     bool forceRescan = false;
+    bool packagesOnly = false;
+    std::vector<App> packageBase;
     std::vector<App> result;
 
     // Сканирует библиотеку в рабочем потоке, чтобы не задерживать обработку ввода.
@@ -808,13 +810,42 @@ struct LibraryLoader {
             std::string cat1 = self->catalogPath;
             std::string cat2 = self->homebrewCatalogPath;
             bool force = self->forceRescan;
+            bool scanPackages = self->packagesOnly;
+            std::vector<App> base;
+            if (scanPackages)
+                base = std::move(self->packageBase);
             SDL_UnlockMutex(self->mutex);
 
             startupMark("library.scan.begin", force ? "forced" : "initial");
-            std::vector<App> scanned = scan(lib, cache, force);
-            applyCatalog(scanned, cat1);
-            applyCatalog(scanned, cat2);
-            customizeStore(scanned);
+            std::vector<App> scanned;
+            if (scanPackages) {
+#ifdef __vita__
+                // Сохраняем установленные приложения и перечитываем только два каталога VPK.
+                std::unordered_map<std::string, std::string> installed;
+                for (const auto &app : base)
+                    if (!app.isVpk && validId(app.id))
+                        installed[app.id] = app.version;
+                base.erase(std::remove_if(base.begin(), base.end(),
+                                          [](const App &app) { return app.isVpk; }),
+                           base.end());
+                std::set<std::string> seen;
+                scanVpkRoot("ux0:vpk", scanned, installed, seen);
+                scanVpkRoot("ux0:data/psvitaalive/downloads", scanned, installed, seen);
+                applyCatalog(scanned, cat1);
+                applyCatalog(scanned, cat2);
+                base.insert(base.end(), std::make_move_iterator(scanned.begin()),
+                            std::make_move_iterator(scanned.end()));
+                scanned = std::move(base);
+                sortAppsByTitle(scanned);
+#else
+                scanned = std::move(base);
+#endif
+            } else {
+                scanned = scan(lib, cache, force);
+                applyCatalog(scanned, cat1);
+                applyCatalog(scanned, cat2);
+                customizeStore(scanned);
+            }
             {
                 char detail[64];
                 std::snprintf(detail, sizeof(detail), "apps=%u forced=%d", (unsigned)scanned.size(),
@@ -856,10 +887,29 @@ struct LibraryLoader {
         catalogPath = cat1;
         homebrewCatalogPath = cat2;
         forceRescan = force;
+        packagesOnly = false;
         hasJob = true;
         ready = false;
         SDL_CondSignal(cond);
         SDL_UnlockMutex(mutex);
+    }
+
+    // Запрашивает обновление карточек VPK после FTP без полного сканирования библиотеки.
+    bool requestPackages(const std::vector<App> &apps) {
+        if (!thread)
+            return false;
+        SDL_LockMutex(mutex);
+        if (working || hasJob || ready) {
+            SDL_UnlockMutex(mutex);
+            return false;
+        }
+        packageBase = apps;
+        packagesOnly = true;
+        forceRescan = false;
+        hasJob = true;
+        SDL_CondSignal(cond);
+        SDL_UnlockMutex(mutex);
+        return true;
     }
 
     bool isBusy() {

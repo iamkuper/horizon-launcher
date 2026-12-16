@@ -782,6 +782,22 @@ if (ftpRestartPending) {
 #endif
 if (ftp.sample() && ftp.uploading)
     redraw = true;
+#ifdef __vita__
+// Каждая завершённая передача отодвигает сканирование. Счётчик замечает
+// даже короткие загрузки между двумя опросами интерфейса.
+static unsigned int lastFtpUploadGeneration = 0;
+static Uint32 ftpPackageScanAt = 0;
+unsigned int uploadGeneration = ftpvita_get_upload_generation();
+if (uploadGeneration != lastFtpUploadGeneration) {
+    lastFtpUploadGeneration = uploadGeneration;
+    ftpPackageScanAt = now + 3500;
+}
+if (ftpPackageScanAt && SDL_TICKS_PASSED(now, ftpPackageScanAt) && !ftp.uploading &&
+    libAsync && libLoader.requestPackages(apps)) {
+    ftpPackageScanAt = 0;
+    startupMark("ftp.vpk.rescan.requested");
+}
+#endif
 static bool previousUpload = false;
 if (previousUpload != ftp.uploading) {
     if (previousUpload && !ftp.uploading) {

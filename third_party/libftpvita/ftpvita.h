@@ -18,6 +18,7 @@ void ftpvita_fini();
 int ftpvita_is_initialized();
 int ftpvita_server_healthy(void);
 void ftpvita_get_upload_stats(unsigned int *active, unsigned int *bytes);
+unsigned int ftpvita_get_upload_generation(void);
 int ftpvita_get_client_count(void);
 unsigned int ftpvita_get_transfer_count(void);
 int ftpvita_add_device(const char *devname);

@@ -25,6 +25,7 @@
 #include "../third_party/stb_image.h"
 #include <dirent.h>
 #include <fstream>
+#include <iterator>
 #ifndef __vita__
 #include <filesystem>
 #endif

@@ -579,7 +579,10 @@ static void cmd_RETR_func(ftpvita_client_info_t *client)
 	send_file(client, get_vita_path(dest_path));
 }
 
-static unsigned int upload_active=0,upload_bytes=0;
+static unsigned int upload_active=0,upload_bytes=0,upload_generation=0;
+unsigned int ftpvita_get_upload_generation(void){
+ return __atomic_load_n(&upload_generation,__ATOMIC_ACQUIRE);
+}
 void ftpvita_get_upload_stats(unsigned int *active,unsigned int *bytes){
  *active=__atomic_load_n(&upload_active,__ATOMIC_RELAXED);*bytes=__atomic_load_n(&upload_bytes,__ATOMIC_RELAXED);
 }
@@ -627,8 +630,6 @@ static void receive_file(ftpvita_client_info_t *client, const char *path)
             __atomic_fetch_add(&upload_bytes,(unsigned int)bytes_recv,__ATOMIC_RELAXED);
             int offset=0;while(offset<bytes_recv){int written=sceIoWrite(fd,buffer+offset,bytes_recv-offset);if(written<=0){bytes_recv=-1;break;}offset+=written;}if(bytes_recv<0)break;
         }
-        __atomic_fetch_sub(&upload_active,1,__ATOMIC_RELAXED);
-
 		sceIoClose(fd);
 		free(buffer);
 		client->restore_point = 0;
@@ -638,6 +639,9 @@ static void receive_file(ftpvita_client_info_t *client, const char *path)
 			sceIoRemove(path);
 			client_send_ctrl_msg(client, "426 Connection closed; transfer aborted." FTPVITA_EOL);
 		}
+        /* Публикуем завершение после закрытия файла и удаления неполной копии. */
+        __atomic_fetch_add(&upload_generation,1,__ATOMIC_RELEASE);
+        __atomic_fetch_sub(&upload_active,1,__ATOMIC_RELEASE);
 		client_close_data_connection(client);
 
 	} else {
