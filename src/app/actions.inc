@@ -330,6 +330,7 @@ int displayedChargePhase = -1;
 bool dimRedrawPending = false, lastPresentedDimmed = false;
 bool wasDimmed = false, wakeInjected = false, ftpRestartPending = false, wakeFramePending = false,
      idleDisplayOff = false;
+Uint32 idleBlackStarted = 0;
 Uint32 wakeInputAt = 0, previousLoopTick = SDL_GetTicks();
 int prevSyncFrame = -1;
 

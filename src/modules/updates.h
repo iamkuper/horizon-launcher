@@ -176,6 +176,9 @@ struct UpdateService {
     bool stop = false, active = false, downloadActive = false, downloadPaused = false;
     bool pauseSaveFailed = false;
     std::atomic<bool> pauseRequested{false};
+    std::atomic<bool> manualPauseRequested{false};
+    std::string manualPauseId;
+    std::vector<UpdateJob> manuallyPaused;
     Uint32 retryAt = 0;
     std::vector<UpdateJob> queue;
     UpdateProgress progress;
@@ -188,6 +191,21 @@ struct UpdateService {
         return "build/update_resume.tsv";
 #endif
     }
+    static std::string pausedDirectory() {
+#ifdef __vita__
+        return HORIZON_DATA_DIR "/paused";
+#else
+        return "build/paused";
+#endif
+    }
+    static std::string pausedPath(const std::string &id) {
+        return pausedDirectory() + "/" + id + ".tsv";
+    }
+    static void removePausedState(const std::string &id) {
+        std::string path = pausedPath(id);
+        for (const char *suffix : {"", ".bak", ".tmp"})
+            std::remove((path + suffix).c_str());
+    }
     static void removeResumeState() {
         std::string path = resumeStatePath();
         std::remove(path.c_str());
@@ -195,8 +213,9 @@ struct UpdateService {
         std::remove((path + ".tmp").c_str());
     }
     // Записывает параметры прерванной загрузки для продолжения после возврата.
-    static bool saveResumeState(const UpdateJob &job) {
-        std::string path = resumeStatePath(), temporary = path + ".tmp";
+    static bool saveResumeState(const UpdateJob &job, const std::string &destination = {}) {
+        std::string path = destination.empty() ? resumeStatePath() : destination;
+        std::string temporary = path + ".tmp";
         std::ofstream f(temporary, std::ios::trunc);
         if (!f)
             return false;
@@ -214,8 +233,8 @@ struct UpdateService {
         return replaceWithBackup(path, temporary);
     }
     // Восстанавливает задание из сохраненного состояния.
-    static bool loadResumeState(UpdateJob &job) {
-        std::string path = resumeStatePath();
+    static bool loadResumeState(UpdateJob &job, const std::string &source = {}) {
+        std::string path = source.empty() ? resumeStatePath() : source;
         std::ifstream f(path);
         if (!f) {
             f.clear();
@@ -241,12 +260,38 @@ struct UpdateService {
         }
         return true;
     }
+    // Вызывается под mutex после остановки сетевого потока задания.
+    bool parkManualJob(const UpdateJob &job) {
+        if (!manualPauseRequested || manualPauseId != job.id)
+            return false;
+        makeDirectories(pausedDirectory());
+        if (!saveResumeState(job, pausedPath(job.id))) {
+            // Оставляем общее состояние восстановления, если диск недоступен.
+            pauseRequested = true;
+            pauseSaveFailed = true;
+            manualPauseRequested = false;
+            manualPauseId.clear();
+            return false;
+        }
+        manuallyPaused.push_back(job);
+        removeResumeState();
+        manualPauseRequested = false;
+        manualPauseId.clear();
+        downloadPaused = false;
+        progress = {};
+        return true;
+    }
     static uint64_t fileSize(const std::string &path) {
+#ifdef __vita__
+        SceIoStat st{};
+        return sceIoGetstat(path.c_str(), &st) >= 0 && st.st_size > 0 ? (uint64_t)st.st_size : 0;
+#else
         std::ifstream f(path, std::ios::binary | std::ios::ate);
         if (!f)
             return 0;
         auto n = f.tellg();
         return n > 0 ? (uint64_t)n : 0;
+#endif
     }
     static std::string root() {
 #ifdef __vita__
@@ -312,7 +357,8 @@ struct UpdateService {
         auto progressData = [](void *opaque, curl_off_t dltotal, curl_off_t dlnow, curl_off_t,
                                curl_off_t) -> int {
             auto *c = (DownloadCtx *)opaque;
-            bool pause = c->self->pauseRequested.load(std::memory_order_relaxed);
+            bool pause = c->self->pauseRequested.load(std::memory_order_relaxed) ||
+                         c->self->manualPauseRequested.load(std::memory_order_relaxed);
             if (dltotal > 0) {
                 c->total = c->offset + (uint64_t)dltotal;
                 uint64_t received = c->offset + (uint64_t)std::max<curl_off_t>(0, dlnow);
@@ -325,7 +371,7 @@ struct UpdateService {
         self->downloadActive = true;
         self->downloadPaused = false;
         self->progress = {job.id, job.title, initialOffset, 0, 1, false};
-        bool pauseBeforeStart = self->pauseRequested;
+        bool pauseBeforeStart = self->pauseRequested || self->manualPauseRequested;
         SDL_UnlockMutex(self->mutex);
         if (pauseBeforeStart) {
             bool saved = saveResumeState(job);
@@ -358,7 +404,7 @@ struct UpdateService {
                 break;
             }
             curl_easy_setopt(curl, CURLOPT_URL, job.url.c_str());
-            curl_easy_setopt(curl, CURLOPT_USERAGENT, "HorizonDash/0.8.0");
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "HorizonDash/0.8.3");
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
             curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
             curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
@@ -391,7 +437,7 @@ struct UpdateService {
             if (contentLength > 0)
                 ctx.total = ctx.offset + (uint64_t)contentLength;
             SDL_LockMutex(self->mutex);
-            bool paused = self->pauseRequested;
+            bool paused = self->pauseRequested || self->manualPauseRequested;
             SDL_UnlockMutex(self->mutex);
             if (std::fflush(out) != 0)
                 ctx.writeFailed = true;
@@ -415,15 +461,14 @@ struct UpdateService {
                 SDL_UnlockMutex(self->mutex);
                 return -1;
             }
-            if (result == CURLE_RANGE_ERROR && offset > 0)
-                continue;
             // Сеть может быть еще не готова после запуска системы. Сохраняем
             // частичный файл и задание для повторной попытки.
             bool temporaryError =
                 result == CURLE_COULDNT_RESOLVE_HOST || result == CURLE_COULDNT_CONNECT ||
                 result == CURLE_OPERATION_TIMEDOUT || result == CURLE_RECV_ERROR ||
                 result == CURLE_SEND_ERROR || result == CURLE_PARTIAL_FILE ||
-                result == CURLE_GOT_NOTHING || httpCode == 429 || httpCode >= 500;
+                result == CURLE_GOT_NOTHING || result == CURLE_RANGE_ERROR ||
+                (offset > 0 && httpCode == 416) || httpCode == 429 || httpCode >= 500;
             if (!ctx.writeFailed && temporaryError && saveResumeState(job)) {
                 SDL_LockMutex(self->mutex);
                 self->downloadActive = false;
@@ -437,6 +482,10 @@ struct UpdateService {
             if (ok) {
                 SDL_LockMutex(self->mutex);
                 self->downloadActive = false;
+                if (self->manualPauseId == job.id) {
+                    self->manualPauseRequested = false;
+                    self->manualPauseId.clear();
+                }
                 SDL_CondBroadcast(self->cond);
                 SDL_UnlockMutex(self->mutex);
                 return 1;
@@ -447,7 +496,7 @@ struct UpdateService {
         self->downloadActive = false;
         SDL_CondBroadcast(self->cond);
         SDL_UnlockMutex(self->mutex);
-        std::remove(path.c_str());
+        // Не удаляем частичный файл при ошибке сети или отказе сервера продолжить загрузку.
         return 0;
 #else
         (void)job;
@@ -549,6 +598,9 @@ struct UpdateService {
         if (!job.gameUrl.empty()) {
             job.stage = 1;
             job.url = job.gameUrl;
+            // Сохраняем переход к Game Data до первого сетевого блока.
+            if (!saveResumeState(job))
+                return 0;
             int result = download(job, dataPart, self);
             if (result <= 0)
                 return result;
@@ -612,6 +664,16 @@ struct UpdateService {
                 UpdateJob job = self->queue.front();
                 self->queue.erase(self->queue.begin());
                 SDL_UnlockMutex(self->mutex);
+                // При возобновлении сначала переносим состояние в активный журнал.
+                if (fileSize(pausedPath(job.id))) {
+                    if (!saveResumeState(job)) {
+                        SDL_LockMutex(self->mutex);
+                        self->manuallyPaused.push_back(job);
+                        SDL_UnlockMutex(self->mutex);
+                        continue;
+                    }
+                    removePausedState(job.id);
+                }
                 if (job.storeInstall) {
                     makeDirectories(root());
                     int result = runStoreJob(job, self);
@@ -619,6 +681,11 @@ struct UpdateService {
                         removeResumeState();
                     SDL_LockMutex(self->mutex);
                     if (result < 0) {
+                        if (result == -1 && self->parkManualJob(job)) {
+                            SDL_CondBroadcast(self->cond);
+                            SDL_UnlockMutex(self->mutex);
+                            continue;
+                        }
                         if (result == -2)
                             self->retryAt = SDL_GetTicks() + 10000;
                         self->queue.insert(self->queue.begin(), job);
@@ -639,6 +706,11 @@ struct UpdateService {
                 int downloadResult = job.localPath.empty() ? download(job, part, self) : 1;
                 if (downloadResult < 0) {
                     SDL_LockMutex(self->mutex);
+                    if (downloadResult == -1 && self->parkManualJob(job)) {
+                        SDL_CondBroadcast(self->cond);
+                        SDL_UnlockMutex(self->mutex);
+                        continue;
+                    }
                     if (downloadResult == -2)
                         self->retryAt = SDL_GetTicks() + 10000;
                     self->queue.insert(self->queue.begin(), job);
@@ -695,6 +767,31 @@ struct UpdateService {
         cond = SDL_CreateCond();
         if (!mutex || !cond)
             return false;
+        // Ручная пауза сохраняется между запусками, включая игровые данные.
+        auto restoreFile = [&](const std::string &path) {
+            UpdateJob job;
+            if (loadResumeState(job, path) && path == pausedPath(job.id))
+                manuallyPaused.push_back(std::move(job));
+        };
+#ifdef __vita__
+        SceUID dir = sceIoDopen(pausedDirectory().c_str());
+        if (dir >= 0) {
+            SceIoDirent entry{};
+            while (sceIoDread(dir, &entry) > 0) {
+                std::string name = entry.d_name;
+                if (name.size() > 4 && name.substr(name.size() - 4) == ".tsv")
+                    restoreFile(pausedDirectory() + "/" + name);
+                std::memset(&entry, 0, sizeof entry);
+            }
+            sceIoDclose(dir);
+        }
+#else
+        std::error_code ec;
+        if (std::filesystem::exists(pausedDirectory(), ec))
+            for (const auto &entry : std::filesystem::directory_iterator(pausedDirectory(), ec))
+                if (entry.path().extension() == ".tsv")
+                    restoreFile(entry.path().string());
+#endif
         thread = SDL_CreateThread(run, "update-queue", this);
         return thread != nullptr;
     }
@@ -705,11 +802,66 @@ struct UpdateService {
         if (!loadResumeState(job))
             return;
         SDL_LockMutex(mutex);
+        // Активный журнал новее оставшейся копии ручной паузы.
+        manuallyPaused.erase(std::remove_if(manuallyPaused.begin(), manuallyPaused.end(),
+                                            [&](const UpdateJob &p) { return p.id == job.id; }),
+                             manuallyPaused.end());
+        removePausedState(job.id);
         queue.insert(queue.begin(), job);
         if (cond)
             SDL_CondSignal(cond);
         SDL_UnlockMutex(mutex);
         startupMark("update.resume.restored", job.id.c_str());
+    }
+    bool isManuallyPaused(const std::string &id) {
+        if (!mutex)
+            return false;
+        SDL_LockMutex(mutex);
+        bool found = std::any_of(manuallyPaused.begin(), manuallyPaused.end(),
+                                 [&](const UpdateJob &job) { return job.id == id; });
+        SDL_UnlockMutex(mutex);
+        return found;
+    }
+    std::vector<UpdateJob> pausedStoreJobs() {
+        std::vector<UpdateJob> jobs;
+        if (!mutex)
+            return jobs;
+        SDL_LockMutex(mutex);
+        for (const auto &job : manuallyPaused)
+            if (job.storeInstall)
+                jobs.push_back(job);
+        SDL_UnlockMutex(mutex);
+        return jobs;
+    }
+    // Приостанавливает выбранную загрузку; остальные задания могут продолжаться.
+    bool pauseDownload(const std::string &id) {
+        if (!mutex)
+            return false;
+        SDL_LockMutex(mutex);
+        if (progress.id == id && progress.phase == 1 && downloadActive) {
+            manualPauseId = id;
+            manualPauseRequested = true;
+            SDL_UnlockMutex(mutex);
+            return true;
+        }
+        SDL_UnlockMutex(mutex);
+        return false;
+    }
+    bool resumeDownload(const std::string &id) {
+        if (!mutex)
+            return false;
+        SDL_LockMutex(mutex);
+        auto it = std::find_if(manuallyPaused.begin(), manuallyPaused.end(),
+                               [&](const UpdateJob &job) { return job.id == id; });
+        if (it == manuallyPaused.end()) {
+            SDL_UnlockMutex(mutex);
+            return false;
+        }
+        queue.push_back(*it);
+        manuallyPaused.erase(it);
+        SDL_CondSignal(cond);
+        SDL_UnlockMutex(mutex);
+        return true;
     }
     static std::string downloadedUpdatePath(const std::string &id) {
         return root() + "/" + id + ".vpk";
@@ -726,6 +878,11 @@ struct UpdateService {
         if (!haveCached && a.latestVpkUrl.empty())
             return false;
         SDL_LockMutex(mutex);
+        for (const auto &j : manuallyPaused)
+            if (j.id == a.id) {
+                SDL_UnlockMutex(mutex);
+                return true;
+            }
         if (progress.id == a.id && active) {
             SDL_UnlockMutex(mutex);
             return true;
@@ -756,6 +913,11 @@ struct UpdateService {
             return false;
         std::string id = storeJobId(r.id);
         SDL_LockMutex(mutex);
+        for (const auto &j : manuallyPaused)
+            if (j.id == id) {
+                SDL_UnlockMutex(mutex);
+                return true;
+            }
         if (progress.id == id && active) {
             SDL_UnlockMutex(mutex);
             return true;
@@ -910,8 +1072,9 @@ struct UpdateService {
     void close() {
         if (thread) {
             SDL_LockMutex(mutex);
+            pauseRequested = true;
             stop = true;
-            SDL_CondSignal(cond);
+            SDL_CondBroadcast(cond);
             SDL_UnlockMutex(mutex);
             SDL_WaitThread(thread, nullptr);
         }

@@ -533,7 +533,7 @@ static bool httpGetJson(const std::string &url, std::string &outBody, long &outH
         return false;
     }
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "HorizonDash/0.8.0");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "HorizonDash/0.8.3");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, std::min(8, std::max(1, timeoutSeconds)));

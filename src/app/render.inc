@@ -163,6 +163,13 @@ if (oledOff) {
             SDL_RenderCopy(renderer, storeFooterFadeTexture, nullptr, &fade);
         }
         auto footer = storeFooterLayout();
+        if (footer.download >= 0) {
+            bool activeDownload = storeDownloadState() == 1;
+            buttonIcon(1, footer.download, 501, 18, 210);
+            text(footer.download + 25, 501,
+                 tr(activeDownload ? "Pause download" : "Resume download"), 15,
+                 {230, 238, 244, 220});
+        }
         if (footer.install >= 0) {
             buttonIcon(0, footer.install, 501, 18, 210);
             text(footer.install + 25, 501, russianUi ? "Установить" : "Install", 15,
@@ -549,6 +556,8 @@ if (oledOff) {
                 releaseTag = normalizeVersionTag(a.latestVersion);
             if (a.isVpk)
                 releaseTag = "VPK";
+            if (updates.isManuallyPaused(a.id))
+                releaseTag = tr("Download paused");
             if (!releaseTag.empty()) {
                 int tagWidth = textWidth(releaseTag, 13) + 14,
                     tagX = 50 + textWidth(displayAppTitle(a), 34) + 14;
@@ -616,6 +625,7 @@ if (oledOff) {
             current >= 0 && footerUpdate.id == apps[current].id &&
             (footerUpdate.phase == 1 || footerUpdate.phase == 2 || footerUpdate.phase == 5);
         bool queuedSelected = current >= 0 && updates.isQueued(apps[current].id);
+        bool pausedSelected = current >= 0 && updates.isManuallyPaused(apps[current].id);
         auto footer = footerPositions(current, &frameUpdate);
         int actionX = footer[0], moveX = footer[1], categoryX = footer[2];
         if (updatingSelected) {
@@ -628,20 +638,17 @@ if (oledOff) {
                 roundRect(cx - 2, cy - 2, 4, 4, 2, {235, 244, 250, alpha});
             }
             if (footerUpdate.phase == 1)
-                text(78, 502,
-                     storePendingCards.count(footerUpdate.id)
-                         ? (footerUpdate.total
-                                ? formatDownloadProgress(footerUpdate.received, footerUpdate.total,
-                                                         russianUi)
-                                : (russianUi ? "Загрузка..." : "Downloading..."))
-                         : (russianUi ? "Загрузка обновления..." : "Downloading update..."),
-                     15, {230, 238, 244, 220});
+                text(78, 502, downloadFooterLabel(footerUpdate), 15, {230, 238, 244, 220});
             else if (footerUpdate.phase == 2 || footerUpdate.phase == 5)
                 text(78, 502,
                      footerUpdate.packageInstall
                          ? (russianUi ? "Идёт установка..." : "Installing...")
                          : (russianUi ? "Идёт обновление..." : "Updating..."),
                      15, {230, 238, 244, 220});
+            if (footerUpdate.phase == 1)
+                prompt(1, downloadPauseX(footerUpdate), tr("Pause download"));
+        } else if (pausedSelected) {
+            prompt(1, 50, tr("Resume download"));
         } else {
             bool installationBusy = footerUpdate.phase == 2;
             bool queuedAction =
@@ -762,7 +769,12 @@ if (oledOff) {
     }
     if (screenDimmed) {
         const Uint8 amounts[] = {100, 160, 205, 230, 242, 255};
-        rect(0, 0, screenWidth, screenHeight, {0, 0, 0, amounts[settings.values[6]]});
+        rect(0, 0, screenWidth, screenHeight,
+             {0, 0, 0, (Uint8)std::round(amounts[settings.values[6]] * dimProgress)});
+    }
+    if (idleBlackFading) {
+        Uint8 alpha = (Uint8)std::min(255u, (Uint32)(now - idleBlackStarted) * 255u / 1000u);
+        rect(0, 0, screenWidth, screenHeight, {0, 0, 0, alpha});
     }
 }
 

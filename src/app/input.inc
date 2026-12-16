@@ -173,12 +173,17 @@ auto handleStoreEvent = [&](const SDL_Event &e, bool &redraw) {
                 storeDetailScroll = std::max(0, storeDetailScroll - 40);
             else if (k == SDLK_DOWN)
                 storeDetailScroll += 40;
+            else if ((k == SDLK_p && storeDownloadState() == 1) ||
+                     (k == SDLK_f && storeDownloadState() == 2))
+                storeDownloadAction();
             else if (k == SDLK_RETURN || k == SDLK_SPACE)
                 installStoreDetail();
         } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
             auto b = e.cbutton.button;
-            if (b == SDL_CONTROLLER_BUTTON_B)
+            if (b == SDL_CONTROLLER_BUTTON_B) {
                 closeStoreDetail();
+            } else if (b == SDL_CONTROLLER_BUTTON_Y && storeDownloadState())
+                storeDownloadAction();
             else if (b == SDL_CONTROLLER_BUTTON_A)
                 installStoreDetail();
             else if (b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER ||
@@ -200,7 +205,11 @@ auto handleStoreEvent = [&](const SDL_Event &e, bool &redraw) {
             auto footer = storeFooterLayout();
             int x = e.button.x;
             if (e.button.y >= 490) {
-                if (x >= footer.back &&
+                if (footer.download >= 0 && x >= footer.download &&
+                    x < footer.download + 25 + textWidth(storeDownloadState() == 1
+                        ? tr("Pause download") : tr("Resume download"), 15))
+                    storeDownloadAction();
+                else if (x >= footer.back &&
                     x < footer.back + 25 + textWidth(russianUi ? "Назад" : "Back", 15))
                     closeStoreDetail();
                 else if (footer.install >= 0 && x >= footer.install &&
@@ -406,6 +415,8 @@ auto handleLibraryEvent = [&](const SDL_Event &e, bool &redraw) {
             keyRepeat.press(1, SDL_GetTicks());
         } else if (k == SDLK_RETURN || k == SDLK_SPACE)
             launch();
+        else if (k == SDLK_p)
+            pauseSelectedDownload();
         else if (k == SDLK_f)
             queueSelectedUpdate();
         else if (k == SDLK_s) {
@@ -428,9 +439,13 @@ auto handleLibraryEvent = [&](const SDL_Event &e, bool &redraw) {
             padRepeat.press(1, SDL_GetTicks());
         } else if (b == SDL_CONTROLLER_BUTTON_A)
             launch();
-        else if (b == SDL_CONTROLLER_BUTTON_Y)
-            queueSelectedUpdate();
-        else if (b == SDL_CONTROLLER_BUTTON_START) {
+        else if (b == SDL_CONTROLLER_BUTTON_Y) {
+            const UpdateProgress progress = updates.snapshot();
+            if (!visible.empty() && progress.id == apps[visible[selected]].id && progress.phase == 1)
+                pauseSelectedDownload();
+            else
+                queueSelectedUpdate();
+        } else if (b == SDL_CONTROLLER_BUTTON_START) {
             keyRepeat.direction = padRepeat.direction = 0;
             openSettings();
         } else if (b == SDL_CONTROLLER_BUTTON_X) {
@@ -455,6 +470,7 @@ auto handleLibraryEvent = [&](const SDL_Event &e, bool &redraw) {
     } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
         int mx = e.button.x, my = e.button.y;
         int index = visible.empty() ? -1 : visible[selected];
+        const UpdateProgress clickProgress = updates.snapshot();
         auto footer = footerPositions(index);
         int actionX = footer[0], categoryX = footer[2];
         bool queuedAction = index >= 0 && updates.isQueued(apps[index].id);
@@ -466,7 +482,16 @@ auto handleLibraryEvent = [&](const SDL_Event &e, bool &redraw) {
                                                             ? tr("Install")
                                                             : tr("Update"))))
                 : "";
-        if (my >= 495 && my < 525 && actionX >= 0 && mx >= actionX &&
+        if (my >= 495 && my < 525 && index >= 0 && updates.isManuallyPaused(apps[index].id) &&
+            mx >= 50 && mx < 75 + textWidth(tr("Resume download"), 15)) {
+            updates.resumeDownload(apps[index].id);
+        } else if (my >= 495 && my < 525 && index >= 0 &&
+                   clickProgress.id == apps[index].id && clickProgress.phase == 1 &&
+                   mx >= downloadPauseX(clickProgress) &&
+                   mx < downloadPauseX(clickProgress) + 25 + textWidth(tr("Pause download"), 15) &&
+                   updates.pauseDownload(apps[index].id)) {
+            // Нажатие на подсказку паузы.
+        } else if (my >= 495 && my < 525 && actionX >= 0 && mx >= actionX &&
             mx < actionX + 25 + textWidth(actionLabel, 15)) {
             if (!queuedAction)
                 queueSelectedUpdate();
@@ -576,16 +601,11 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
         startupLog.mark("dim.wake.input");
     }
     if (physicalInput && idleDisplayOff) {
-#ifdef __vita__
-        int result = scePowerRequestDisplayOn();
-        char detail[48];
-        std::snprintf(detail, sizeof detail, "result=%08X", (unsigned)result);
-        startupLog.mark("power.display.on.input", detail);
-#endif
         idleDisplayOff = false;
         redraw = true;
     }
     if (e.type == SDL_APP_WILLENTERBACKGROUND) {
+        clocks.restore();
         pauseDownloadsForSystemUi();
         startupLog.mark("power.app.background");
         ftpRestartPending = true;
@@ -596,13 +616,6 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
         startupLog.mark("power.app.foreground");
         ftpRestartPending = true;
         lastInput = SDL_GetTicks();
-#ifdef __vita__
-        // После системного сна SDL может не прислать событие кнопки.
-        int result = scePowerRequestDisplayOn();
-        char detail[48];
-        std::snprintf(detail, sizeof detail, "result=%08X", (unsigned)result);
-        startupLog.mark("power.display.on.foreground", detail);
-#endif
         idleDisplayOff = false;
         redraw = true;
     }

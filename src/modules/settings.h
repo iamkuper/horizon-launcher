@@ -5,7 +5,7 @@
 static constexpr int settingsCount = 12;
 static constexpr int menuRows = 16;
 struct Settings {
-    int values[settingsCount] = {1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 0};
+    int values[settingsCount] = {1, 1, 1, 1, 1, 2, 2, 0, 1, 1, 1, 0};
     int hideSystemApps = 0, ftpIdleTimeout = 5, fpsLimit = 1, hideEmptyCategories = 1,
         autoDownloadUpdates = 0, autoInstallUpdates = 0;
 };

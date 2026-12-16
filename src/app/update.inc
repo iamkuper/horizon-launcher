@@ -221,12 +221,12 @@ if (SDL_TICKS_PASSED(systemEventNow, nextSystemEventCheck)) {
     if (sceAppMgrReceiveSystemEvent(&systemEvent) >= 0 &&
         systemEvent.systemEvent == SCE_APPMGR_SYSTEMEVENT_ON_RESUME) {
         startupLog.mark("power.app.resume.system_event");
+        clocks.restore();
         if (!storeKeyboardOpen && !renameOpen)
             resumeDownloadsFromSystemUi();
         ftpRestartPending = true;
         idleDisplayOff = false;
         lastInput = systemEventNow;
-        scePowerRequestDisplayOn();
         redraw = true;
     }
 }
@@ -432,6 +432,12 @@ int stickX = 0, stickY = 0;
 #ifdef __vita__
 SceCtrlData stickState{};
 if (sceCtrlPeekBufferPositiveExt(0, &stickState, 1) > 0) {
+    // Не все аппаратные кнопки имеют соответствующее событие SDL.
+    if (idleDisplayOff && stickState.buttons) {
+        idleDisplayOff = false;
+        lastInput = repeatNow;
+        redraw = true;
+    }
     stickX = ((int)stickState.lx - 128) * 256;
     stickY = ((int)stickState.ly - 128) * 256;
 }
@@ -468,8 +474,7 @@ if (direction != stickDirection || context != stickContext) {
         lastInput = repeatNow;
         if (idleDisplayOff) {
 #ifdef __vita__
-            scePowerRequestDisplayOn();
-#endif
+    #endif
             idleDisplayOff = false;
         }
         redraw = true;
@@ -752,18 +757,14 @@ if (!storeKeyboardOpen) {
 // Долгая пауза обычно означает выход Vita из сна.
 // Перезапускаем FTP: старый сокет может числиться активным после отключения.
 if ((Uint32)(now - previousLoopTick) > 10000) {
+    clocks.restore();
+    redraw = true;
     ftpRestartPending = true;
     lastInput = now;
-#ifdef __vita__
     if (idleDisplayOff) {
-        int result = scePowerRequestDisplayOn();
-        char detail[48];
-        std::snprintf(detail, sizeof detail, "result=%08X", (unsigned)result);
-        startupLog.mark("power.display.on.after_resume", detail);
         idleDisplayOff = false;
         redraw = true;
     }
-#endif
 }
 previousLoopTick = now;
 #ifdef __vita__
@@ -810,9 +811,6 @@ if (previousUpload != ftp.uploading) {
 // Пока открыт ввод текста, таймеры экрана и автосна не отсчитываются.
 bool textEntryActive = renameOpen || (storeOpen && storeKeyboardOpen);
 if (textEntryActive && idleDisplayOff) {
-#ifdef __vita__
-    scePowerRequestDisplayOn();
-#endif
     idleDisplayOff = false;
     redraw = true;
 }
@@ -828,7 +826,15 @@ if (screenDimmed != wasDimmed) {
     wasDimmed = screenDimmed;
     redraw = true;
 }
-bool oledOff = idleDisplayOff || (screenDimmed && settings.values[6] == 5);
+// Затемнение занимает одну секунду, пробуждение остается мгновенным.
+float dimProgress = screenDimmed ? std::min(1.f, (float)((Uint32)(now - lastInput) - dimDelay) / 1000.f) : 0.f;
+bool idleBlackFading = idleDisplayOff && (Uint32)(now - idleBlackStarted) < 1000u;
+static bool wasIdleBlackFading = false, wasDimFading = false;
+if ((screenDimmed && dimProgress < 1.f) || wasDimFading || idleBlackFading || wasIdleBlackFading)
+    redraw = true;
+wasIdleBlackFading = idleBlackFading;
+wasDimFading = screenDimmed && dimProgress < 1.f;
+bool oledOff = idleDisplayOff && !idleBlackFading;
 
 // Активная передача удерживает систему от автосна. Подключенный клиент также препятствует отключению FTP по бездействию.
 bool ftpClientConnected = false;
@@ -953,22 +959,11 @@ if (preventSystemSleep && !powerSleepLock) {
 Uint32 sleepDelay = deviceStatus.powerOnline ? 0 : sleepDelays[settings.values[7]];
 if (!textEntryActive && sleepDelay > 0 && !idleDisplayOff && (Uint32)(now - lastInput) >= sleepDelay &&
     (Uint32)(now - sleepPowerChanged) >= sleepDelay) {
-#ifdef __vita__
-    int result = scePowerRequestDisplayOff();
-    char detail[48];
-    std::snprintf(detail, sizeof detail, "result=%08X", (unsigned)result);
-    startupLog.mark("power.display.off", detail);
-    if (result >= 0) {
-        idleDisplayOff = true;
-        redraw = true;
-    } else {
-        // После отказа не повторяем запрос на каждом кадре.
-        lastInput = now;
-    }
-#else
-    lastInput = SDL_GetTicks();
-    announce("PREVIEW: Display off triggered");
-#endif
+    // Черный кадр оставляет управление дисплеем системе Vita.
+    idleDisplayOff = true;
+    idleBlackStarted = now;
+    redraw = true;
+    startupLog.mark("power.screen.black.begin");
 }
 
 // Перерисовываем статичные элементы только при изменении минут, фазы зарядки или видимости уведомления.

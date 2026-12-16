@@ -68,15 +68,18 @@ struct PowerClocks {
 #endif
             low = targetLow;
         }
-        mode = target;
+        Mode previousMode = mode;
         if (target == modeBoost) {
-            apply(333, 222, 166, 166);
-        } else if (target == modeIdle) {
-            if (mode != modeUnknown && mode != modeIdle)
-                apply(41, 55, 41, 83);
+            if (previousMode != modeBoost)
+                apply(333, 222, 166, 166);
         } else {
-            if (mode == modeIdle || mode == modeBoost)
-                apply(111, 111, 111, 111);
+            // Возвращаем исходные системные частоты после нагрузки.
+            // В простое не устанавливаем минимальные частоты вручную.
+            if (previousMode == modeBoost || previousMode == modeIdle) {
+#ifdef __vita__
+                apply(arm, bus, gpu, xbar);
+#endif
+            }
 #ifdef __vita__
             else {
                 armNow = scePowerGetArmClockFrequency();
@@ -86,6 +89,7 @@ struct PowerClocks {
             }
 #endif
         }
+        mode = target;
     }
 
     void restore() {

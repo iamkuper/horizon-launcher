@@ -207,6 +207,11 @@ static void scanVpkRoot(const std::string &root, std::vector<App> &result,
         }
         auto meta = parseSfo(sfoData);
         std::string titleId = meta["TITLE_ID"], packageVersion = meta["APP_VER"];
+        // Собственный VPK Horizon не показываем как пакет для установки.
+        if (titleId == "VLCH00001") {
+            std::memset(&ent, 0, sizeof ent);
+            continue;
+        }
         auto installed = installedVersions.find(titleId);
         if (validId(titleId) && installed != installedVersions.end() && !packageVersion.empty() &&
             (packageVersion == installed->second ||

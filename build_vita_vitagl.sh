@@ -21,7 +21,7 @@ arm-vita-eabi-gcc -std=gnu11 -O2 -mfloat-abi=hard -c src/sha1.c -o build_vita/sh
 arm-vita-eabi-g++ -std=c++17 -O2 -mfloat-abi=hard -fno-lto -Wl,-q,-z,max-page-size=0x10000 -Wl,-T,src/vita_sce_room.ld -I"$VITASDK/arm-vita-eabi/include/SDL2" src/main.cpp build_vita/ftpvita.o build_vita/sha1.o -o build_vita/launcher.elf $("$VITASDK/arm-vita-eabi/bin/sdl2-config" --libs) -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz -lzstd -lpthread -lSceHttp_stub -lSceSsl_stub -lSceNet_stub -lSceNetCtl_stub -lSceRegistryMgr_stub -lSceSysmodule_stub -lSceSqlite_stub -lScePromoterUtil_stub
 vita-elf-create build_vita/launcher.elf build_vita/launcher.velf
 vita-make-fself build_vita/launcher.velf build_vita/eboot.bin
-vita-mksfoex -s TITLE_ID=VLCH00001 -s APP_VER=00.80 "Horizon" build_vita/param.sfo
+vita-mksfoex -s TITLE_ID=VLCH00001 -s APP_VER=00.83 "Horizon" build_vita/param.sfo
 rm -f build_vita/launcher.vpk
 set --
 for file in assets/store_catalog/*.png; do

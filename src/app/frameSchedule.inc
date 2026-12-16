@@ -53,7 +53,7 @@ if (storeIntroPhase || renameOpen || (storeOpen && storeKeyboardOpen))
     redraw = true;
 // При приглушении объединяем изменения и выводим не чаще одного кадра в секунду.
 // Первый затемненный кадр и пробуждение показываем сразу. Опрос кнопок остается быстрым.
-if (screenDimmed && lastPresentedDimmed && !shot) {
+if (screenDimmed && lastPresentedDimmed && !shot && dimProgress >= 1.f && !idleBlackFading) {
     dimRedrawPending = dimRedrawPending || redraw;
     redraw = dimRedrawPending && (Uint32)(now - lastPresent) >= 1000u;
 } else if (!screenDimmed) {

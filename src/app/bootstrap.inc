@@ -544,6 +544,26 @@ MetadataSync metaSync;
 bool metaAsync = metaSync.start();
 UpdateService updates;
 bool updateAsync = updates.start();
+// Возвращаем карточки приостановленных загрузок магазина после перезапуска.
+for (const auto &job : updates.pausedStoreJobs()) {
+    App card;
+    card.id = job.id;
+    card.title = job.title;
+    card.category = "HB";
+    card.isVpk = true;
+    card.packageTitleId = job.packageId;
+    card.packagePath = UpdateService::storePackagePath(job.packageId);
+    card.packageVersion = job.version;
+    setVpkFallbackDescription(card);
+    storePendingCards[card.id] = card;
+    apps.push_back(std::move(card));
+}
+if (!updates.pausedStoreJobs().empty()) {
+    coverAtlas.init(apps.size());
+    iconChecked.assign(apps.size(), false);
+    cardScales.assign(apps.size(), .85f);
+    diskPrewarmed.assign(apps.size(), false);
+}
 bool pausedDownloadsRestored = false;
 bool systemUiPausedDownloads = false;
 
@@ -709,10 +729,27 @@ auto announce = [&](const std::string &s) {
     notice = s;
     noticeUntil = SDL_GetTicks() + 3000;
 };
+auto downloadFooterLabel = [&](const UpdateProgress &p) {
+    if (storePendingCards.count(p.id))
+        return p.total ? formatDownloadProgress(p.received, p.total, russianUi)
+                       : std::string(russianUi ? "Загрузка..." : "Downloading...");
+    return std::string(russianUi ? "Загрузка обновления..." : "Downloading update...");
+};
+auto downloadPauseX = [&](const UpdateProgress &p) {
+    return 78 + textWidth(downloadFooterLabel(p), 15) + 30;
+};
+auto pauseSelectedDownload = [&]() {
+    if (!visible.empty())
+        updates.pauseDownload(apps[visible[selected]].id);
+};
 auto queueSelectedUpdate = [&]() {
     if (visible.empty())
         return;
     App &a = apps[visible[selected]];
+    if (updates.isManuallyPaused(a.id)) {
+        updates.resumeDownload(a.id);
+        return;
+    }
     if (storePendingCards.count(a.id))
         return;
     if (a.isVpk) {
@@ -866,16 +903,39 @@ auto moveStoreGallery = [&](int direction) {
     storeGalleryScroll = std::max(0, std::min(limit, storeGalleryScroll + direction * galleryStep));
 };
 struct StoreFooterLayout {
-    int install = -1, gallery = -1, back = 50;
+    int install = -1, download = -1, gallery = -1, back = 50;
+};
+auto storeDownloadState = [&]() {
+    if (storeDetail < 0 || storeDetail >= (int)storeReleases.size())
+        return 0;
+    std::string id = UpdateService::storeJobId(storeReleases[storeDetail].id);
+    if (updates.isManuallyPaused(id))
+        return 2;
+    UpdateProgress p = updates.snapshot();
+    return p.id == id && p.phase == 1 ? 1 : 0;
+};
+auto storeDownloadAction = [&]() {
+    if (storeDetail < 0)
+        return;
+    std::string id = UpdateService::storeJobId(storeReleases[storeDetail].id);
+    if (storeDownloadState() == 2)
+        updates.resumeDownload(id);
+    else
+        updates.pauseDownload(id);
 };
 auto storeFooterLayout = [&]() {
     StoreFooterLayout layout;
     int x = 50;
+    int downloadState = storeDownloadState();
+    if (downloadState) {
+        layout.download = x;
+        x += 25 + textWidth(downloadState == 1 ? tr("Pause download") : tr("Resume download"), 15) + 30;
+    }
     bool canInstall =
         storeDetail >= 0 &&
         !std::any_of(apps.begin(), apps.end(),
                      [&](const App &a) { return a.id == storeReleases[storeDetail].id; }) &&
-        !updates.isQueued(UpdateService::storeJobId(storeReleases[storeDetail].id));
+        !updates.isQueued(UpdateService::storeJobId(storeReleases[storeDetail].id)) && !downloadState;
     if (canInstall) {
         layout.install = x;
         x += 25 + textWidth(russianUi ? "Установить" : "Install", 15) + 30;
