@@ -12,6 +12,14 @@ A custom launcher for PlayStation Vita with a unified library, a homebrew store,
 - Transfer files through the built-in FTP server.
 - Configure language, display, power, network, and library settings.
 
+## Screenshots
+
+| Library | Horizon Store |
+| --- | --- |
+| ![Library](docs/screenshots/library.png) | ![Horizon Store](docs/screenshots/store.png) |
+| Store shortcut | Background download |
+| ![Store shortcut](docs/screenshots/home.png) | ![Background download](docs/screenshots/download.png) |
+
 ## Build for PS Vita
 
 A VitaSDK toolchain, CMake, Git, and Python 3 are required. The build script expects VitaSDK at `../prototype/third_party/vita/vitasdk` relative to the repository. Adjust `VITASDK` in `build_vita.sh` if your installation is elsewhere. The script downloads a pinned SDL2 revision for the native GXM renderer.
