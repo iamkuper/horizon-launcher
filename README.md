@@ -1,79 +1,75 @@
-# Vita Launcher
+# Horizon
 
-Отдельный homebrew-лаунчер с интерфейсом 960×544. Проект Fallout Shelter не меняет.
+A custom launcher for PlayStation Vita with a unified library, a homebrew store, and background package management.
 
-## Проверка на Mac
+## Features
 
-```bash
-cd /Users/maryvish/Downloads/fs_port/launcher
-./build_mac.sh
-./build/vita_launcher
-```
+- Browse installed Vita, PSP, PSOne, homebrew, and application titles.
+- View icons, descriptions, versions, play time, and trophy counts when available.
+- Browse and search Horizon Store, with package downloads and installations from the launcher.
+- Check for supported application updates and manage automatic downloads and installations.
+- Install local VPK packages from `ux0:vpk/` and `ux0:data/psvitaalive/downloads/`.
+- Transfer files through the built-in FTP server.
+- Configure language, display, power, network, and library settings.
 
-Mac-окно открывается размером 574×321 points. На Retina SDL создаёт HiDPI-поверхность и масштабирует Vita-интерфейс 960×544 без изменения пропорций.
+## Build for PS Vita
 
-На Mac показывается демонстрационная библиотека: это образец интерфейса, не список игр с консоли. Стрелки — выбор, Enter или пробел — действие, F — избранное, Q/E — разделы, Esc — выход. Также поддерживается контроллер SDL. На Vita: крест — открыть, треугольник — избранное, квадрат — изменить категорию, L/R — разделы, крестовина — выбор; доступны касания. На Mac категория меняется клавишей C. В меню категории выберите Automatic, чтобы вернуть автоматическое определение. Выбор записывается по Title ID в `ux0:data/vitalaun/categories.txt`.
-
-Для локального просмотра библиотеки Vita используйте `testdata/mac-library`. В ней собраны записи из сохранённого списка приложений консоли, а доступные `icon0.png` копируются из Vita; для отсутствующих иконок создаются абстрактные тестовые картинки. Названия и описания берутся из локальной PSVitaAlive DB. Эти макеты предназначены для просмотра и не запускают приложения.
-
-```bash
-./build_mac.sh
-./build/vita_launcher --library testdata/mac-library --settings testdata/mac-settings.txt
-```
-
-Список Vita хранится в `testdata/vita-installed-apps.tsv`, загруженные иконки — в `testdata/vita-icons`. Повторно собрать библиотеку можно командой `python3 tools/create_mac_demo_library.py` (требуются Pillow и NumPy). Арт-заглушки нужны только для приложений без доступной иконки.
-
-Для проверки чтения метаданных и управления после сборки:
-
-```bash
-python3 tests/smoke.py
-```
-
-## Vita
+A VitaSDK toolchain, CMake, Git, and Python 3 are required. The build script expects VitaSDK at `../prototype/third_party/vita/vitasdk` relative to the repository. Adjust `VITASDK` in `build_vita.sh` if your installation is elsewhere. The script downloads a pinned SDL2 revision for the native GXM renderer.
 
 ```bash
 ./build_vita.sh
 ```
 
-Пакет `build_vita/launcher.vpk` создаётся локально. На устройстве лаунчер сканирует `ux0:app`, `ur0:app`, `vs0:app`, `gro0:app` и `ur0:appmeta`, читает названия из `param.sfo` и передаёт выбранный Title ID системному диспетчеру приложений. Требуется Vita с поддержкой homebrew. Пакет использует расширенные права для чтения установленных приложений, поэтому VitaShell предупредит о небезопасных разрешениях. Перечисление и запуск ещё нужно проверить на конкретной консоли; видимость приложений зависит от прав и расположения файлов.
+The resulting package is `build_vita/launcher.vpk`. Install it on a homebrew-enabled PS Vita using VitaShell. The package requests extended permissions to access installed applications.
 
-Лаунчер показывает `icon0.png` установленной игры. Фоны используют стандартные градиенты лаунчера; загрузка игровых картинок отключена. Если иконка недоступна, используется цветная карточка. Дополнительные пользовательские изображения BMP можно положить в `ux0:data/vitalaun/covers/<TITLEID>.bmp` и `ux0:data/vitalaun/backgrounds/<TITLEID>.bmp`; для Mac аналогичные каталоги находятся в `assets/`. Фоны масштабируются до 960×544, обложки — до квадрата. Избранное записывается в `ux0:data/vitalaun/favorites.txt` на Vita и в `favorites.txt` рядом с приложением на Mac.
+## Run on macOS
 
-Автозапуск вместо системной оболочки и возврат после игры в этой версии не устанавливаются.
+Install SDL2 and the other libraries required by `build_mac.sh`, then run
 
-## Локальный каталог игр
+```bash
+./build_mac.sh
+./build/vita_launcher
+```
 
-`data/vita_catalog.tsv` содержит названия и Title ID из [VitaDB](https://github.com/VitaSmith/VitaDB) (лицензия GPL-3.0, копия в `data/VitaDB-LICENSE.txt`) и краткие описания из Wikidata (CC0). Описание добавлено только при однозначном нормализованном совпадении названия игры для платформы PS Vita; поле QID позволяет проверить источник. База может содержать ошибки и не покрывает все игры.
+To preview the local sample library
 
-Для обновления: скачайте `VitaDB.sql` из проекта VitaDB, выгрузите игры с платформой `wd:Q188808` из Wikidata в JSON (поля `item`, английский `label`, опциональные описания `ru` и `en`) и запустите `python3 tools/build_catalog.py VitaDB.sql wikidata.json data/vita_catalog.tsv`.
+```bash
+./build/vita_launcher --library testdata/mac-library --settings testdata/mac-settings.txt
+```
 
-Каталог homebrew: [PSVitaAlive и участники](https://github.com/VegettoSan/PSVitaAlive), данные `catalog.json`, снимок `3d315e3b48f1143f422917c6c05a293f5141d028`. Новые оригинальные материалы, охватываемые [политикой каталога](https://github.com/VegettoSan/PSVitaAlive/blob/3d315e3b48f1143f422917c6c05a293f5141d028/CATALOG_LICENSE.md), предоставлены под [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); в исходнике также могут встречаться сторонние данные с собственными правами. Изменения: выбраны только Title ID, название и краткое описание, нормализованы пробелы и записи отсортированы. Уведомление: `data/PSVitaAlive-NOTICE.txt`. Для обновления используйте `python3 tools/build_homebrew_catalog.py catalog.json data/homebrew_catalog.tsv`. Метаданные homebrew имеют приоритет перед VitaDB при совпадении Title ID; данные Homebrew Store задаются отдельно.
+The macOS build is intended for interface testing. It cannot launch Vita applications.
 
-Лаунчер записывает время и порядок запусков через него в `ux0:data/vitalaun/last_launches.txt` (на Mac — `last_launches.txt` в каталоге проекта). Недавно запускавшиеся приложения показываются раньше; остальные сохраняют алфавитный порядок. Homebrew Store остаётся первым в разделе Homebrew. Запуски через LiveArea не учитываются.
+## Controls
 
-## Встроенный FTP
+| Action | PS Vita | macOS |
+| --- | --- | --- |
+| Navigate | D-pad / left stick | Arrow keys |
+| Open / confirm | Cross | Enter |
+| Change category | L / R | Q / E |
+| Configure title | Square | C |
+| Settings | START | S |
+| Search store | Triangle | Keyboard input |
+| Back | Circle | Esc |
 
-На Vita при подключении к сети автоматически запускается FTP-сервер на порту 1337; его адрес показан под именем профиля. После отключения сети сервер останавливается, после восстановления соединения запускается снова. Доступны ux0:, ur0:, uma0: и imc0:. Сервер работает пока открыт лаунчер, перед запуском игры и при выходе он останавливается. Mac-версия отображает `FTP: Vita only`.
+## FTP
 
-Используется [libftpvita](https://github.com/xerpi/libftpvita), Sergi Granell (xerpi), ревизия `77a1d39c1d6f11a55fe65a6ed9fe707bff5ede4b`, лицензия в `third_party/libftpvita/LICENSE`. Изменения: проверка заголовков VitaSDK, создание и проверка слушающего сокета до сообщения об успешном старте, обработка ошибок создания потоков. Сервер принимает подключения без пароля из локальной сети.
+When a network connection is available, Horizon starts its FTP server on port `1337`. The console IP appears below the profile name. The server accepts connections without authentication, so use it on a trusted local network.
 
-## Настройки
+## Project layout
 
-START открывает настройки на Vita, S — на Mac. На Mac параметры разложены по отдельным меню: Library, Screen & Interface, Power, Network, Storage & Data и System; Vita сохраняет прежний единый список. В Library можно задать начальную категорию, сортировку, скрывать системные приложения и пустые вкладки, а также пересканировать список. Screen & Interface объединяет анимации, описания, профиль, язык и ограничение 30/60 FPS. В Network можно включить FTP и отображение скорости передачи, а также задать время простоя до отключения FTP. В Storage & Data можно очистить кеш обложек (`assets/covers`) и сбросить настройки. Значения Mac сохраняются в локальном файле настроек; новые параметры Mac не входят в сборку Vita. Esc возвращает на уровень выше или закрывает меню; круг/START закрывают настройки Vita. По умолчанию приглушение включается после 3 секунд бездействия.
+- `src/` — launcher source and modules
+- `assets/` — interface graphics and fonts
+- `data/` — bundled catalogs and third-party notices
+- `third_party/` — vendored dependencies
+- `tools/` — catalog generation and benchmarks
+- `tests/` — smoke tests
 
-Язык интерфейса выбирается в Settings → Language: English / Русский. Переключение применяется сразу и сохраняется; названия и описания из каталогов сохраняют исходный язык.
+## License and credits
 
-## Замеры производительности
+Horizon is distributed under the [GNU General Public License v3.0](LICENSE). Third-party components and catalog data retain their respective licenses. See the notices in `data/`, `src/`, and `third_party/`.
 
-На Mac запустите лаунчер из каталога `launcher` с переменной
-`HORIZON_PERF=1`. Журнал появится в `performance.log` в текущем каталоге.
+Catalog data is derived from [VitaDB](https://github.com/VitaSmith/VitaDB), [PSVitaAlive](https://github.com/VegettoSan/PSVitaAlive), and Wikidata. FTP support uses [libftpvita](https://github.com/xerpi/libftpvita). Attribution and modification details are included in the repository notices.
 
-На Vita создайте пустой файл `ux0:data/vitalaun/perf.enable` и перезапустите
-Horizon. Журнал записывается в `ux0:data/vitalaun/performance.log` и
-перезаписывается при каждом запуске. Удалите файл-маркер, чтобы отключить замеры.
+## Author
 
-Отметки `mark` показывают время с начала замера, `span` — длительность
-операций от 10 мс, `frames` — среднее и максимальное время обработки,
-отрисовки и вызова SDL_RenderPresent за окно примерно в 5 секунд.
-Все значения времени указаны в микросекундах. Ожидание ограничения FPS
-не входит во время отрисовки. Запись журнала сама добавляет небольшую нагрузку.
+iamkuper
