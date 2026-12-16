@@ -14,7 +14,7 @@ static constexpr int storeFilterY = 76, storeFilterH = 30, storeCardW = 279, sto
 #if defined(HORIZON_GXM) && !defined(HORIZON_SDL2_TEST)
 static constexpr const char *appVersion = "0.8.1 GXM";
 #else
-static constexpr const char *appVersion = "0.8.3";
+static constexpr const char *appVersion = "0.8.4";
 #endif
 static constexpr int tabStartX = 76, tabY = 97, tabH = 34, tabGap = 13, tabPadding = 19,
                      tabFont = 14;

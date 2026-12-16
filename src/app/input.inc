@@ -612,6 +612,9 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
         ftp.stop();
     }
     if (e.type == SDL_APP_DIDENTERFOREGROUND) {
+#ifdef __vita__
+        powerSuspended = false;
+#endif
         resumeDownloadsFromSystemUi();
         startupLog.mark("power.app.foreground");
         ftpRestartPending = true;

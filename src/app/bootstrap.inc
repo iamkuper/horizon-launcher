@@ -201,6 +201,8 @@ VitaNetworkBootstrap networkBootstrap;
 #endif
 
 SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+// Разрешаем системному таймеру Vita работать без постоянного PowerTick от SDL.
+SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
 startupLog.mark("sdl.init.begin");
 if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
     fprintf(stderr, "SDL: %s\n", SDL_GetError());
@@ -208,6 +210,8 @@ if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
 }
 startupLog.mark("sdl.init.done");
 #ifdef __vita__
+PowerLifecycle powerLifecycle;
+powerLifecycle.start();
 CURLcode curlGlobalResult = curl_global_init(CURL_GLOBAL_DEFAULT);
 char curlGlobalDetail[96];
 std::snprintf(curlGlobalDetail, sizeof(curlGlobalDetail), "rc=%d (%s)", (int)curlGlobalResult,
@@ -818,6 +822,9 @@ bool powerSleepLock = false;
 Uint32 sleepPowerChanged = SDL_GetTicks();
 FtpService ftp;
 PowerClocks clocks;
+#ifdef __vita__
+bool powerSuspended = false;
+#endif
 Uint32 statsFrom = SDL_GetTicks(), statsNext = 0, lastWork = 0;
 int statsFrames = 0, statsFps = 0;
 Uint32 lastInput = SDL_GetTicks() - (testDim ? 10001u : 0u), lastPresent = 0;

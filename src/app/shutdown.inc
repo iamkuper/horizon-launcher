@@ -59,6 +59,9 @@ if (pad)
 SDL_DestroyRenderer(renderer);
 startupLog.mark("renderer.destroyed");
 SDL_DestroyWindow(window);
+#ifdef __vita__
+powerLifecycle.stop();
+#endif
 SDL_Quit();
 startupLog.mark("process.shutdown");
 startupLog.close();

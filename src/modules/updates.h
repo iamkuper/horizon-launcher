@@ -404,7 +404,7 @@ struct UpdateService {
                 break;
             }
             curl_easy_setopt(curl, CURLOPT_URL, job.url.c_str());
-            curl_easy_setopt(curl, CURLOPT_USERAGENT, "HorizonDash/0.8.3");
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "HorizonDash/0.8.4");
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
             curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
             curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);

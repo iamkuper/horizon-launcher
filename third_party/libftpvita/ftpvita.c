@@ -891,8 +891,7 @@ static void client_list_delete(ftpvita_client_info_t *client)
 
 static void client_list_thread_end()
 {
-	ftpvita_client_info_t *it, *next;
-	SceUID client_thid;
+	ftpvita_client_info_t *it;
 	const int data_abort_flags = SCE_NET_SOCKET_ABORT_FLAG_RCV_PRESERVATION |
 				SCE_NET_SOCKET_ABORT_FLAG_SND_PRESERVATION;
 
@@ -902,9 +901,6 @@ static void client_list_thread_end()
 
 	/* Iterate over the client list and close their sockets */
 	while (it) {
-		next = it->next;
-		client_thid = it->thid;
-
 		/* Abort the client's control socket, only abort
 		 * receiving data so we can still send control messages */
 		sceNetSocketAbort(it->ctrl_sockfd,
@@ -918,13 +914,21 @@ static void client_list_thread_end()
 			}
 		}
 
-		/* Wait until the client threads ends */
-		sceKernelWaitThreadEnd(client_thid, NULL, NULL);
-
-		it = next;
+		it = it->next;
 	}
 
 	sceKernelUnlockMutex(client_list_mtx, 1);
+
+	/* Клиенты удаляют себя из списка под тем же mutex.
+	 * Ожидаем их выхода уже после освобождения блокировки. */
+	for (;;) {
+		sceKernelLockMutex(client_list_mtx, 1, NULL);
+		int remaining = number_clients;
+		sceKernelUnlockMutex(client_list_mtx, 1);
+		if (!remaining)
+			break;
+		sceKernelDelayThread(1000);
+	}
 }
 
 static int client_thread(SceSize args, void *argp)
@@ -968,8 +972,6 @@ static int client_thread(SceSize args, void *argp)
 		} else if (client->n_recv == 0) {
 			/* Value 0 means connection closed by the remote peer */
 			INFO("Connection closed by the client %i.\n", client->num);
-			/* Delete itself from the client list */
-			client_list_delete(client);
 			break;
 		} else if (client->n_recv == SCE_NET_ERROR_EINTR) {
 			/* Socket aborted (ftpvita_fini() called) */
@@ -978,7 +980,6 @@ static int client_thread(SceSize args, void *argp)
 		} else {
 			/* Other errors */
 			INFO("Client %i socket error: 0x%08X\n", client->num, client->n_recv);
-			client_list_delete(client);
 			break;
 		}
 	}
@@ -996,6 +997,8 @@ static int client_thread(SceSize args, void *argp)
 
 	DEBUG("Client thread %i exiting!\n", client->num);
 
+	/* Удаляем запись при любом способе завершения сокета. */
+	client_list_delete(client);
 	free(client);
 
 	sceKernelExitDeleteThread(0);
@@ -1208,6 +1211,8 @@ void ftpvita_fini()
 {
 	if (ftp_initialized) {
   __atomic_store_n(&server_stopping,1,__ATOMIC_RELAXED);
+		/* Прерываем ожидающий accept перед закрытием слушающего сокета. */
+		sceNetSocketAbort(server_sockfd, SCE_NET_SOCKET_ABORT_FLAG_RCV_PRESERVATION);
 		/* In order to "stop" the blocking sceNetAccept,
 		 * we have to close the server socket; this way
 		 * the accept call will return an error */

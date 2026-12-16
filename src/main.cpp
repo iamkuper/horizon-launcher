@@ -48,6 +48,7 @@
 #include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/threadmgr/callback.h>
 #include <psp2/touch.h>
 #include <psp2/system_param.h>
 #include <psp2/registrymgr.h>

@@ -109,7 +109,9 @@ auto launch = [&]() {
         sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
         powerSleepLock = false;
     }
+    traceAppTransition("launch.ftp.stop.begin");
     ftp.stop();
+    traceAppTransition("launch.ftp.stop.done");
     std::string uri = "psgm:play?titleid=" + a.id;
     traceAppTransition("launch.request", uri.c_str());
     int result = sceAppMgrLaunchAppByUri(0x20000, uri.c_str());
@@ -394,10 +396,12 @@ auto changeSetting = [&](int direction) {
             layoutReset = true;
         }
         if (row == 8) {
+            startupLog.mark("ftp.setting.change.begin", settings.values[8] ? "enabled" : "disabled");
             if (settings.values[8] && deviceStatus.network == 1)
                 ftp.update(deviceStatus);
             else
                 ftp.stop();
+            startupLog.mark("ftp.setting.change.done");
         }
         lastInput = SDL_GetTicks();
     } else if ((row >= 15 && row <= 18) || (row >= 22 && row <= 23)) {

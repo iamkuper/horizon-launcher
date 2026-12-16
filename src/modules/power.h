@@ -1,5 +1,47 @@
 #pragma once
 
+#ifdef __vita__
+// Callback только передает флаги главному потоку. SDL и сетевые ресурсы
+// нельзя изменять непосредственно из контекста системного уведомления.
+struct PowerLifecycle {
+    std::atomic<unsigned> events{0};
+    std::atomic<bool> stopping{false};
+    SDL_Thread *thread = nullptr;
+
+    static int callback(int, int, int info, void *raw) {
+        auto *self = static_cast<PowerLifecycle *>(raw);
+        constexpr unsigned mask = SCE_POWER_CB_SYSTEM_SUSPEND | SCE_POWER_CB_SYSTEM_RESUMING |
+                                  SCE_POWER_CB_SYSTEM_RESUME | SCE_POWER_CB_APP_SUSPEND |
+                                  SCE_POWER_CB_APP_RESUMING | SCE_POWER_CB_APP_RESUME;
+        self->events.fetch_or((unsigned)info & mask, std::memory_order_relaxed);
+        return 0;
+    }
+    static int run(void *raw) {
+        auto *self = static_cast<PowerLifecycle *>(raw);
+        SceUID cb = sceKernelCreateCallback("HorizonPower", 0, callback, self);
+        if (cb < 0)
+            return -1;
+        int result = scePowerRegisterCallback(cb);
+        if (result >= 0) {
+            while (!self->stopping.load())
+                sceKernelDelayThreadCB(100000);
+            scePowerUnregisterCallback(cb);
+        }
+        sceKernelDeleteCallback(cb);
+        return result;
+    }
+    void start() { thread = SDL_CreateThread(run, "power-events", this); }
+    void stop() {
+        stopping.store(true);
+        if (thread) {
+            SDL_WaitThread(thread, nullptr);
+            thread = nullptr;
+        }
+    }
+    ~PowerLifecycle() { stop(); }
+};
+#endif
+
 // Управление питанием и частотой обработки событий.
 
 static constexpr Uint32 frameMinMs = 33, pollMs = 33, pollIdleMs = 100, pollDimmedMs = 33,

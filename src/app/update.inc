@@ -211,6 +211,39 @@ while (!quit && SDL_PollEvent(&e))
 if (quit)
     break;
 #ifdef __vita__
+// Обрабатываем аппаратные события только в главном потоке.
+unsigned powerEvents = powerLifecycle.events.exchange(0);
+if (powerEvents) {
+    char detail[32];
+    std::snprintf(detail, sizeof detail, "flags=%08X", powerEvents);
+    startupLog.mark("power.hardware.event", detail);
+    if (powerEvents & (SCE_POWER_CB_SYSTEM_SUSPEND | SCE_POWER_CB_APP_SUSPEND)) {
+        powerSuspended = true;
+        clocks.restore();
+        pauseDownloadsForSystemUi();
+        // Закрываем сокеты до приостановки приложения, если уведомление
+        // успело поступить в главный поток до системного сна.
+        if (ftp.running) {
+            startupLog.mark("power.suspend.ftp.stop.begin");
+            ftp.stop();
+            startupLog.mark("power.suspend.ftp.stop.done");
+        }
+        if (powerSleepLock) {
+            sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+            powerSleepLock = false;
+        }
+    }
+    if (powerEvents & (SCE_POWER_CB_SYSTEM_RESUME | SCE_POWER_CB_APP_RESUME)) {
+        powerSuspended = false;
+        clocks.restore();
+        if (!storeKeyboardOpen && !renameOpen)
+            resumeDownloadsFromSystemUi();
+        ftpRestartPending = true;
+        lastInput = SDL_GetTicks();
+        idleDisplayOff = false;
+        redraw = true;
+    }
+}
 // Vita SDL2 не всегда передает событие возврата в foreground.
 // Системный Resume дает дополнительный сигнал для восстановления интерфейса и FTP.
 static Uint32 nextSystemEventCheck = 0;
@@ -220,6 +253,7 @@ if (SDL_TICKS_PASSED(systemEventNow, nextSystemEventCheck)) {
     SceAppMgrSystemEvent systemEvent{};
     if (sceAppMgrReceiveSystemEvent(&systemEvent) >= 0 &&
         systemEvent.systemEvent == SCE_APPMGR_SYSTEMEVENT_ON_RESUME) {
+        powerSuspended = false;
         startupLog.mark("power.app.resume.system_event");
         clocks.restore();
         if (!storeKeyboardOpen && !renameOpen)
@@ -266,6 +300,10 @@ if (storeOpen && storeKeyboardOpen) {
         redraw = true;
         startupLog.mark("store.search.keyboard.closed");
     }
+}
+if (powerSuspended) {
+    SDL_Delay(50);
+    continue;
 }
 #endif
 

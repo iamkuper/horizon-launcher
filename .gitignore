@@ -16,3 +16,5 @@ __pycache__/
 
 # Local fonts without redistribution permission
 /assets/fonts/SST*.TTF
+
+/build_suspend_probe/
