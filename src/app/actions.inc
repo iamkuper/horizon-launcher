@@ -1,0 +1,516 @@
+// Обработчики действий пользователя и запуска приложений.
+// Единая обработка открытия карточки. Магазин открывается внутри лаунчера, пакет передается очереди установки, остальные приложения запускаются через систему.
+// Системное меню может открыться без запуска приложения из Horizon.
+auto pauseDownloadsForSystemUi = [&]() {
+#ifdef __vita__
+    if (systemUiPausedDownloads)
+        return;
+    if (updates.pauseForLaunch()) {
+        systemUiPausedDownloads = true;
+        startupLog.mark("power.system_ui.downloads.paused");
+    } else {
+        // Установку нельзя прерывать. Не оставляем очередь на паузе после отказа.
+        updates.resumeAfterLaunchFailure();
+        startupLog.mark("power.system_ui.pause.deferred");
+    }
+#endif
+};
+auto resumeDownloadsFromSystemUi = [&]() {
+#ifdef __vita__
+    if (!systemUiPausedDownloads)
+        return;
+    systemUiPausedDownloads = false;
+    updates.resumeAfterLaunchFailure();
+    startupLog.mark("power.system_ui.downloads.resumed");
+#endif
+};
+
+auto launch = [&]() {
+    if (visible.empty())
+        return;
+    if (updates.installing()) {
+        announce(tr("Wait for update to finish"));
+        return;
+    }
+    int index = visible[selected];
+    const App &a = apps[index];
+    if (a.id == storeId) {
+        ensureStoreIntroIcon();
+        storeOpen = true;
+        storeInstalledIds = buildInstalledIds(apps);
+        storeSearchFocused = false;
+        storeKeyboardOpen = false;
+        storeSelection = 0;
+        storeScrollY = 0;
+        storeNavRepeat = storeCategoryRepeat = 0;
+        int side = selected < (int)cardSides.size() ? cardSides[selected] : cardSize;
+        int x = selected < (int)cardPositions.size()
+                    ? cardX - 4 + cardPositions[selected] - (int)scroll + 4
+                    : cardX;
+        int y = cardY + (cardSize - side) / 2;
+        storeIntroFrom = {x, y, side, side};
+        storeIntroStarted = SDL_GetTicks();
+        storeIntroPhase = 1;
+        return;
+    }
+    if (updates.isQueued(a.id)) {
+        announce(tr("Wait for update to finish"));
+        return;
+    }
+    if (a.isVpk) {
+        if (updates.enqueuePackage(a)) {
+            notice.clear();
+            noticeUntil = 0;
+        } else
+            announce(tr("Could not install VPK"));
+        return;
+    }
+    // Сохраняем прежнюю историю для отката, если системный запуск завершится ошибкой.
+    LaunchHistory previous = launchHistory;
+    bool recorded = false;
+    if (a.id != storeId) {
+        int64_t now = (int64_t)time(nullptr);
+        uint64_t next = 0;
+        for (const auto &row : launchHistory)
+            next = std::max(next, row.second.order);
+        if (now > 0 && next < UINT64_MAX) {
+            auto updated = launchHistory;
+            updated[a.id] = {now, next + 1};
+            if (saveHistory(historyPath, updated)) {
+                launchHistory = std::move(updated);
+                recorded = true;
+            } else
+                announce("Could not save launch history");
+        }
+    }
+#ifdef __vita__
+    // Не передаем управление игре во время установки. Загрузку можно приостановить с сохранением состояния для последующего продолжения.
+    traceAppTransition("launch.pause.begin", a.id.c_str());
+    if (!updates.pauseForLaunch()) {
+        traceAppTransition("launch.pause.failed", a.id.c_str());
+        updates.resumeAfterLaunchFailure();
+        if (recorded) {
+            if (saveHistory(historyPath, previous))
+                launchHistory = std::move(previous);
+        }
+        announce(tr("Wait for update to finish"));
+        return;
+    }
+    traceAppTransition("launch.pause.complete", a.id.c_str());
+    if (coverAsync)
+        coverLoader.pauseAndWait();
+    saveResumeSelection(resumePath, category, a.id);
+    const bool countsAsGame = appCategory(a) != 5 && a.id != storeId;
+    if (countsAsGame)
+        savePlaySession(playSessionPath, a.id);
+    clocks.restore();
+    // Блокировка главного потока могла остаться после остановки загрузки.
+    if (powerSleepLock) {
+        sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+        powerSleepLock = false;
+    }
+    ftp.stop();
+    std::string uri = "psgm:play?titleid=" + a.id;
+    traceAppTransition("launch.request", uri.c_str());
+    int result = sceAppMgrLaunchAppByUri(0x20000, uri.c_str());
+    char launchResult[48];
+    std::snprintf(launchResult, sizeof launchResult, "result=%08X", (unsigned)result);
+    traceAppTransition("launch.result", launchResult);
+    if (result < 0) {
+        updates.resumeAfterLaunchFailure();
+        std::remove(resumePath);
+        if (countsAsGame)
+            std::remove(playSessionPath);
+        if (coverAsync)
+            coverLoader.resume();
+        if (recorded) {
+            if (saveHistory(historyPath, previous))
+                launchHistory = std::move(previous);
+            else
+                announce("Could not restore launch history");
+        }
+        char msg[80];
+        snprintf(msg, sizeof msg, "LAUNCH ERROR %08X", (unsigned)result);
+        announce(msg);
+        return;
+    }
+    // Запускаем приложение по URI и завершаем Horizon.
+    // Так плагины возврата taiHEN видят завершение Horizon
+    // и связывают следующую игру с этим лаунчером.
+    // Это исключает запрос SceShell на закрытие приостановленного Horizon.
+    traceAppTransition("launcher.exit");
+    sceKernelExitProcess(0);
+    return;
+#else
+    announce("PREVIEW: " + a.title);
+#endif
+    if (recorded) {
+        refresh();
+        auto it = std::find(visible.begin(), visible.end(), index);
+        if (it != visible.end())
+            selected = (int)(it - visible.begin());
+    }
+};
+auto moveStoreSelection = [&](int dx, int dy) {
+    if (storeFiltered.empty())
+        return;
+    int next = storeSelection;
+    if (dx) {
+        int col = storeSelection % storeGridColumns;
+        if ((dx < 0 && col > 0) || (dx > 0 && col < storeGridColumns - 1))
+            next += dx;
+    } else if (dy)
+        next += dy * storeGridColumns;
+    if (next < 0 || next >= (int)storeFiltered.size())
+        return;
+    storeSelection = next;
+    if (dy) {
+        int row = storeSelection / storeGridColumns;
+        storeScrollY = row * (float)storeCardStepY;
+    } else {
+        int row = storeSelection / storeGridColumns;
+        float top = row * (float)storeCardStepY, bottom = top + storeCardH;
+        float innerHeight = storeListViewH - 2 * storeGridPadY;
+        if (top < storeScrollY)
+            storeScrollY = top;
+        if (bottom > storeScrollY + innerHeight)
+            storeScrollY = bottom - innerHeight;
+    }
+};
+
+auto toggle = [&]() {
+    if (visible.empty())
+        return;
+    std::string id = apps[visible[selected]].id;
+    if (favorites.count(id))
+        favorites.erase(id);
+    else
+        favorites.insert(id);
+    std::ofstream f(favPath, std::ios::trunc);
+    for (auto &v : favorites)
+        f << v << '\n';
+    if (!f)
+        announce("CANNOT SAVE FAVORITES");
+    else
+        announce(favorites.count(id) ? "ADDED TO FAVORITES" : "REMOVED FROM FAVORITES");
+};
+bool categoryPicker = false, settingsOpen = false, aboutOpen = false;
+bool configureOpen = false, renameOpen = false, renameReplace = false, renameImeSeen = false;
+int configureChoice = 0;
+Uint32 renameStarted = 0;
+std::string configureId, renameDraft;
+std::shared_ptr<AppSizeJob> configureSize;
+bool fullResetConfirm = false, fullResetRequested = false;
+int settingsChoice = 0;
+int categoryChoice = 0, categoryItem = -1;
+int settingsPage = 0, settingsGroupChoice = 0;
+auto selectedSetting = [&]() {
+    if (settingsPage == 0)
+        return -1;
+    const SettingGroup &group = settingsGroups[settingsPage - 1];
+    if (settingsChoice < 0 || settingsChoice >= group.count)
+        return -1;
+    return group.rows[settingsChoice];
+};
+auto openSettings = [&]() {
+    settingsOpen = true;
+    settingsPage = 0;
+    settingsChoice = settingsGroupChoice;
+};
+auto openCategory = [&]() {
+    if (visible.empty())
+        return;
+    categoryItem = visible[selected];
+    auto it = categoryOverrides.find(apps[categoryItem].id);
+    categoryChoice = it == categoryOverrides.end() ? 0 : it->second;
+    categoryPicker = true;
+};
+auto openConfigure = [&]() {
+    if (visible.empty())
+        return;
+    const App &app = apps[visible[selected]];
+    configureId = app.id;
+    configureChoice = 0;
+    configureSize = startAppSize(app);
+    configureOpen = true;
+};
+auto closeRename = [&](bool save) {
+    SDL_StopTextInput();
+    renameOpen = false;
+    if (!save)
+        return;
+    auto names = customNames;
+    if (renameDraft.empty())
+        names.erase(configureId);
+    else
+        names[configureId] = renameDraft;
+    if (saveCustomNames(customNamesPath, names))
+        customNames = std::move(names);
+    else
+        announce("Could not save name");
+};
+auto configureAction = [&]() {
+    if (configureChoice == 0) {
+        configureOpen = false;
+        openCategory();
+    } else {
+        configureOpen = false;
+        renameOpen = true;
+        renameDraft = displayAppTitle(apps[visible[selected]]);
+        renameReplace = true;
+        renameImeSeen = false;
+        renameStarted = SDL_GetTicks();
+        SDL_StartTextInput();
+    }
+};
+auto saveCategory = [&]() {
+    if (categoryItem < 0)
+        return;
+    auto updated = categoryOverrides;
+    if (categoryChoice == 0)
+        updated.erase(apps[categoryItem].id);
+    else
+        updated[apps[categoryItem].id] = categoryChoice;
+    if (!saveCategories(categoriesPath, updated)) {
+        announce("Could not save category");
+        return;
+    }
+    categoryOverrides = std::move(updated);
+    categoryPicker = false;
+    announce("Category updated");
+    refresh();
+};
+
+SDL_GameController *pad = nullptr;
+for (int i = 0; i < SDL_NumJoysticks(); i++)
+    if (SDL_IsGameController(i)) {
+        pad = SDL_GameControllerOpen(i);
+        break;
+    }
+bool quit = false;
+int frame = 0, resultCode = 0;
+DirectionRepeat keyRepeat, padRepeat;
+DirectionRepeat stickRepeat;
+int stickDirection = 0, stickContext = 0;
+DeviceStatus deviceStatus;
+if (testStorePreview) {
+    storeOpen = true;
+    storeInstalledIds = buildInstalledIds(apps);
+    storeSelection = 0;
+    storeScrollY = 0;
+    storeSearchFocused = true;
+#ifndef __vita__
+    SDL_StartTextInput();
+#endif
+}
+#ifndef __vita__
+deviceStatus = readDeviceStatus();
+#endif
+auto queueAvailableUpdates = [&]() {
+    if (!settings.autoDownloadUpdates || deviceStatus.network != 1)
+        return;
+    for (const App &app : apps)
+        if (hasAvailableUpdate(app) && !app.latestVpkUrl.empty() &&
+            (!updates.hasDownloadedUpdate(app.id) || settings.autoInstallUpdates))
+            updates.enqueue(app, settings.autoInstallUpdates);
+};
+if (settings.values[8] && deviceStatus.network == 1)
+    ftp.update(deviceStatus);
+if (transferPreview) {
+    ftp.uploading = true;
+    ftp.bytesPerSecond = 2.4 * 1024 * 1024;
+}
+Uint32 nextStatusUpdate = SDL_GetTicks() + 100;
+Uint32 idleTestStart = SDL_GetTicks() + 500;
+int idleTestFrames = 0;
+bool firstRender = true, noticeWasVisible = false, firstDeviceStatusLogged = false,
+     firstUiPresentLogged = false;
+int64_t displayedMinute = -1;
+int displayedChargePhase = -1;
+bool dimRedrawPending = false, lastPresentedDimmed = false;
+bool wasDimmed = false, wakeInjected = false, ftpRestartPending = false, wakeFramePending = false,
+     idleDisplayOff = false;
+Uint32 wakeInputAt = 0, previousLoopTick = SDL_GetTicks();
+int prevSyncFrame = -1;
+
+// Останавливаем приложение штатно, чтобы потоки закрыли файлы до удаления данных.
+auto confirmFullReset = [&]() {
+    ftp.sample();
+    if (ftp.uploading || updates.busy()) {
+        fullResetConfirm = false;
+        announce("Wait for background transfers");
+        return;
+    }
+    fullResetConfirm = false;
+    fullResetRequested = true;
+    quit = true;
+};
+
+auto changeSetting = [&](int direction) {
+    int row = selectedSetting();
+    if (row >= 0 && row < settingsCount) {
+        ftp.sample();
+        if (row == 8 && ftp.uploading) {
+            announce("Wait for FTP transfer");
+            return;
+        }
+        Settings updated = settings;
+        int count = settingCounts[row];
+        if (row == 5) {
+            // Показываем задержки по возрастанию, сохраняя прежние индексы на диске.
+            const int order[] = {0, 1, 5, 2, 3, 4};
+            int index = 0;
+            while (index < count - 1 && order[index] != updated.values[row])
+                ++index;
+            updated.values[row] = order[(index + direction + count) % count];
+        } else {
+            updated.values[row] = (updated.values[row] + direction + count) % count;
+        }
+        if (!saveSettings(settingsPath, updated)) {
+            announce("Could not save settings");
+            return;
+        }
+        settings = updated;
+        bool prevLang = russianUi;
+        russianUi = settings.values[11] == 1;
+        if (prevLang != russianUi) {
+            invalidateTextWidthCache();
+            for (auto &a : apps)
+                a.wrappedDescReady = false;
+            for (auto &a : apps)
+                setVpkFallbackDescription(a);
+            applyPsvitaAliveCatalog(apps, psvitaAlivePath);
+            customizeStore(apps);
+            applyMetaCache(apps, metaCache);
+            applyStoreUpdates(apps, storeReleases);
+        }
+        if (row == 1) {
+            int item = visible.empty() ? -1 : visible[selected];
+            refresh();
+            auto it = std::find(visible.begin(), visible.end(), item);
+            if (it != visible.end())
+                selected = (int)(it - visible.begin());
+            layoutReset = true;
+        }
+        if (row == 8) {
+            if (settings.values[8] && deviceStatus.network == 1)
+                ftp.update(deviceStatus);
+            else
+                ftp.stop();
+        }
+        lastInput = SDL_GetTicks();
+    } else if ((row >= 15 && row <= 18) || (row >= 22 && row <= 23)) {
+        Settings updated = settings;
+        if (row == 15)
+            updated.hideSystemApps = (updated.hideSystemApps + direction + 2) % 2;
+        else if (row == 16)
+            updated.ftpIdleTimeout = (updated.ftpIdleTimeout + direction + 6) % 6;
+        else if (row == 17)
+            updated.fpsLimit = (updated.fpsLimit + direction + 2) % 2;
+        else if (row == 18)
+            updated.hideEmptyCategories = (updated.hideEmptyCategories + direction + 2) % 2;
+        else if (row == 22)
+            updated.autoDownloadUpdates = (updated.autoDownloadUpdates + direction + 2) % 2;
+        else
+            updated.autoInstallUpdates = (updated.autoInstallUpdates + direction + 2) % 2;
+        if (!saveSettings(settingsPath, updated)) {
+            announce("Could not save settings");
+            return;
+        }
+        settings = updated;
+        if (row == 15 || row == 18) {
+            int oldItem = visible.empty() ? -1 : visible[selected];
+            refresh();
+            if (oldItem >= 0) {
+                auto it = std::find(visible.begin(), visible.end(), oldItem);
+                if (it != visible.end())
+                    selected = (int)(it - visible.begin());
+            }
+            layoutReset = true;
+        }
+        if ((row == 22 || row == 23) && settings.autoDownloadUpdates && metaAsync &&
+            deviceStatus.network == 1 && !metaSync.isBusy()) {
+            nextMetaSyncAt = SDL_GetTicks() + 15u * 60u * 1000u;
+            lastMetaSyncTime = (int64_t)time(nullptr);
+            writeMetaCheckTime(metaCheckPath, lastMetaSyncTime);
+            metaSync.request(metaCachePath, apps);
+        }
+        lastInput = SDL_GetTicks();
+    } else if (row == 12) {
+        if (coverAsync) {
+            coverLoader.pauseAndWait();
+            coverLoader.clear();
+            coverLoader.resume();
+        }
+        coverAtlas.clear();
+        if (libAsync) {
+            libLoader.request(library, effectiveCachePath, catalogPath, homebrewCatalogPath, true);
+            announce("Scanning applications...");
+        } else {
+            apps = scan(library, effectiveCachePath, true);
+            applyCatalog(apps, catalogPath);
+            applyCatalog(apps, homebrewCatalogPath);
+            applyPsvitaAliveCatalog(apps, psvitaAlivePath);
+            applyMetaCache(apps, metaCache);
+            applyStoreUpdates(apps, storeReleases);
+            customizeStore(apps);
+            cleanupCoverCache(apps);
+            coverAtlas.init(apps.size());
+            iconChecked.assign(apps.size(), false);
+            cardScales.assign(apps.size(), .85f);
+            diskPrewarmed.assign(apps.size(), false);
+            recountPrewarm();
+            cardPositions.clear();
+            cardSides.clear();
+            selected = 0;
+            refresh(true);
+            storageInfo = readStorageInfo();
+            announce("Library refreshed");
+        }
+    } else if (row == 19) {
+#ifdef __vita__
+        announce("Cover cache cleanup is available on Mac");
+#else
+        if (coverAsync) {
+            coverLoader.pauseAndWait();
+            coverLoader.clear();
+            coverLoader.resume();
+        }
+        int removed = clearLocalCoverCache();
+        coverAtlas.clear();
+        coverAtlas.init(apps.size());
+        iconChecked.assign(apps.size(), false);
+        std::fill(diskPrewarmed.begin(), diskPrewarmed.end(), false);
+        recountPrewarm();
+        layoutReset = true;
+        announce(std::string("Cover cache cleared: ") + std::to_string(removed));
+#endif
+    } else if (row == 20) {
+        fullResetConfirm = true;
+    } else if (row == 21) {
+        lastInput = SDL_GetTicks();
+    } else if (row == 13) {
+        ftp.sample();
+        if (ftp.uploading) {
+            announce("Wait for FTP transfer");
+            return;
+        }
+#ifdef __vita__
+        if (coverAsync)
+            coverLoader.pauseAndWait();
+        clocks.restore();
+        ftp.stop();
+        int result = sceAppMgrLoadExec("app0:eboot.bin", nullptr, nullptr);
+        if (result < 0) {
+            if (coverAsync)
+                coverLoader.resume();
+            announce("Could not restart Horizon");
+            if (settings.values[8])
+                ftp.update(deviceStatus);
+        }
+#else
+        announce("Restart is available on Vita");
+#endif
+    } else
+        aboutOpen = true;
+};

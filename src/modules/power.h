@@ -1,0 +1,120 @@
+#pragma once
+
+// Управление питанием и частотой обработки событий.
+
+static constexpr Uint32 frameMinMs = 33, pollMs = 33, pollIdleMs = 100, pollDimmedMs = 33,
+                        clockIdleMs = 3000, ftpIdleMs = 15000, prewarmIdleMs = 2500;
+// Ожидает события небольшими интервалами, чтобы реагировать на ввод без постоянной отрисовки.
+static void sleepUntilEvent(int waitMs, bool idle = false, bool dimmed = false) {
+    Uint32 step = dimmed ? pollDimmedMs : (idle ? pollIdleMs : pollMs);
+    Uint32 end = SDL_GetTicks() + (Uint32)waitMs;
+    for (;;) {
+        int left = (int)(end - SDL_GetTicks());
+        if (left <= 0)
+            return;
+        SDL_Delay(std::min<Uint32>(step, (Uint32)left));
+        SDL_PumpEvents();
+        if (SDL_HasEvents(SDL_FIRSTEVENT, SDL_LASTEVENT))
+            return;
+    }
+}
+
+static constexpr bool showStats = false;
+// Управляет частотами Vita в активном режиме, при простое и повышенной нагрузке.
+struct PowerClocks {
+    enum Mode { modeUnknown = -1, modeIdle = 0, modeActive = 1, modeBoost = 2 };
+    Mode mode = modeUnknown;
+    bool low = false;
+    int armNow = 0, busNow = 0, gpuNow = 0, xbarNow = 0;
+#ifdef __vita__
+    int arm = scePowerGetArmClockFrequency();
+    int bus = scePowerGetBusClockFrequency();
+    int gpu = scePowerGetGpuClockFrequency();
+    int xbar = scePowerGetGpuXbarClockFrequency();
+#endif
+
+    void apply(int armMhz, int busMhz, int gpuMhz, int xbarMhz) {
+#ifdef __vita__
+        if (scePowerGetArmClockFrequency() != armMhz)
+            scePowerSetArmClockFrequency(armMhz);
+        if (scePowerGetBusClockFrequency() != busMhz)
+            scePowerSetBusClockFrequency(busMhz);
+        if (scePowerGetGpuClockFrequency() != gpuMhz)
+            scePowerSetGpuClockFrequency(gpuMhz);
+        if (scePowerGetGpuXbarClockFrequency() != xbarMhz)
+            scePowerSetGpuXbarClockFrequency(xbarMhz);
+
+        armNow = scePowerGetArmClockFrequency();
+        busNow = scePowerGetBusClockFrequency();
+        gpuNow = scePowerGetGpuClockFrequency();
+        xbarNow = scePowerGetGpuXbarClockFrequency();
+#else
+        armNow = armMhz;
+        busNow = busMhz;
+        gpuNow = gpuMhz;
+        xbarNow = xbarMhz;
+#endif
+    }
+
+    void update(bool idle, bool boost) {
+        Mode target = boost ? modeBoost : (idle ? modeIdle : modeActive);
+        // Сохраняем аналоговый опрос кнопок при затемнении и частоты,
+        // выбранные системой при запуске Horizon. Частоты простоя включаем
+        // после первого перехода в простой.
+        bool targetLow = false;
+        if (low != targetLow) {
+#ifdef __vita__
+            sceCtrlSetSamplingMode(targetLow ? SCE_CTRL_MODE_DIGITAL : SCE_CTRL_MODE_ANALOG);
+#endif
+            low = targetLow;
+        }
+        mode = target;
+        if (target == modeBoost) {
+            apply(333, 222, 166, 166);
+        } else if (target == modeIdle) {
+            if (mode != modeUnknown && mode != modeIdle)
+                apply(41, 55, 41, 83);
+        } else {
+            if (mode == modeIdle || mode == modeBoost)
+                apply(111, 111, 111, 111);
+#ifdef __vita__
+            else {
+                armNow = scePowerGetArmClockFrequency();
+                busNow = scePowerGetBusClockFrequency();
+                gpuNow = scePowerGetGpuClockFrequency();
+                xbarNow = scePowerGetGpuXbarClockFrequency();
+            }
+#endif
+        }
+    }
+
+    void restore() {
+        mode = modeUnknown;
+        low = false;
+#ifdef __vita__
+        apply(arm, bus, gpu, xbar);
+        sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
+#endif
+    }
+};
+
+// Формирует повтор навигации при удержании направления.
+struct DirectionRepeat {
+    int direction = 0;
+    Uint32 next = 0;
+    void press(int dir, Uint32 now) {
+        direction = dir;
+        next = now + 350;
+    }
+    void release(int dir) {
+        if (direction == dir)
+            direction = 0;
+    }
+    int poll(Uint32 now) {
+        if (direction && SDL_TICKS_PASSED(now, next)) {
+            next = now + 120;
+            return direction;
+        }
+        return 0;
+    }
+};

@@ -1,0 +1,982 @@
+// Обработка событий и обновление состояния за кадр.
+const auto perfUpdateStart = perfTrace.stamp();
+Uint32 loopStart = SDL_GetTicks();
+bool redraw = firstRender || shot || testControls || testCategory || testLaunch || testSettings ||
+              testLanguage;
+// Не конкурируем с первым кадром за CPU и ввод-вывод при декодировании обложек.
+if (firstUiPresentLogged && !startupCoversQueued) {
+    startupCoversQueued = true;
+    queueVisibleCovers();
+}
+if (firstUiPresentLogged && psvitaAliveCheckRequested && !psvitaAliveSyncRunning) {
+    psvitaAliveCheckRequested = false;
+    if (psvitaAliveNeedsRefresh(apps, psvitaAlivePath)) {
+        psvitaAlivePrep.start(apps, psvitaAlivePath);
+        psvitaAliveSyncRunning = true;
+    }
+}
+if (psvitaAliveSyncRunning && psvitaAlivePrep.done.load()) {
+    psvitaAlivePrep.finish();
+    psvitaAliveSyncRunning = false;
+    std::string selectedId = !visible.empty() ? apps[visible[selected]].id : "";
+    // Сохраняем индексы приложений для атласа обложек.
+    applyPsvitaAliveCatalog(apps, psvitaAlivePath, false);
+    applyMetaCache(apps, metaCache, false);
+    applyStoreUpdates(apps, storeReleases);
+    refresh(false);
+    for (size_t i = 0; i < visible.size(); ++i)
+        if (apps[visible[i]].id == selectedId) {
+            selected = (int)i;
+            break;
+        }
+    layoutReset = true;
+    redraw = true;
+}
+// Освобождаем текстуры карточек при выходе из магазина. Файловый кеш остается на диске для следующего открытия.
+if (!storeOpen && !storeResidentCards.empty()) {
+    for (size_t i : storeResidentCards) {
+        if (i < storeCardTextures.size() && storeCardTextures[i]) {
+            SDL_DestroyTexture(storeCardTextures[i]);
+            storeCardTextures[i] = nullptr;
+            storeCardRequested[i] = false;
+        }
+        if (i < storeTitleIcons.size() && storeTitleIcons[i]) {
+            SDL_DestroyTexture(storeTitleIcons[i]);
+            storeTitleIcons[i] = nullptr;
+            storeTitleIconRequested[i] = false;
+        }
+    }
+    storeResidentCards.clear();
+}
+if (firstUiPresentLogged && !storePrepStarted) {
+    storePrepStarted = true;
+    startupStorePrep.start(storeCatalogPath);
+}
+bool networkChecksReady = networkChecksNotBefore != 0 &&
+                          SDL_TICKS_PASSED(SDL_GetTicks(), networkChecksNotBefore);
+if (networkChecksReady && storePrepConsumed && deviceStatus.network == 1 && !updates.busy() && !ftp.uploading) {
+    int64_t wallNow = (int64_t)time(nullptr);
+    if (wallNow > 0 && lastStoreCheckTime > wallNow) {
+        // При переводе системных часов начинаем новый часовой интервал.
+        lastStoreCheckTime = wallNow;
+        writeMetaCheckTime(storeCheckPath, wallNow);
+    }
+    if (wallNow > 0 && (lastStoreCheckTime <= 0 || wallNow - lastStoreCheckTime >= 3600) &&
+        storeCatalogSync.start(storeCatalogPath)) {
+        lastStoreCheckTime = wallNow;
+        writeMetaCheckTime(storeCheckPath, wallNow);
+    }
+}
+std::vector<StoreRelease> refreshedStore;
+bool localStoreReady = storePrepStarted && !storePrepConsumed && startupStorePrep.done.load();
+if (localStoreReady) {
+    refreshedStore = startupStorePrep.take();
+    storePrepConsumed = true;
+}
+// Принимаем новый каталог только в основном потоке. Перестраиваем фильтры и восстанавливаем открытую карточку по ID, если она еще существует.
+if (localStoreReady || storeCatalogSync.take(refreshedStore)) {
+    std::string detailId = storeDetail >= 0 ? storeReleases[storeDetail].id : "";
+    int previousDetailScroll = storeDetailScroll, previousGalleryScroll = storeGalleryScroll;
+    closeStoreDetail();
+    std::string keepCategory =
+        storeCategories.empty() ? "all" : storeCategories[storeCategorySelected];
+    for (SDL_Texture *texture : storeCardTextures)
+        if (texture)
+            SDL_DestroyTexture(texture);
+    for (SDL_Texture *texture : storeTitleIcons)
+        if (texture)
+            SDL_DestroyTexture(texture);
+    storeResidentCards.clear();
+    storeReleases = std::move(refreshedStore);
+    if (localStoreReady) {
+        startupLog.mark("store.catalog.loaded");
+        for (App &app : apps) {
+            if (!app.isVpk || app.packageTitleId.empty())
+                continue;
+            auto release = std::find_if(storeReleases.begin(), storeReleases.end(),
+                                       [&](const StoreRelease &r) { return r.id == app.packageTitleId; });
+            if (release != storeReleases.end() && !release->description.empty()) {
+                app.description = release->description;
+                app.localDescription = true;
+                app.wrappedDescReady = false;
+            }
+        }
+    }
+    applyStoreUpdates(apps, storeReleases);
+    queueAvailableUpdates();
+    storeShortMarkdown.clear();
+    storeTitleCache.clear();
+    storeCardTextures.assign(storeReleases.size(), nullptr);
+    storeTitleIcons.assign(storeReleases.size(), nullptr);
+    storeCardRequested.assign(storeReleases.size(), false);
+    storeTitleIconRequested.assign(storeReleases.size(), false);
+    rebuildStoreCategories(keepCategory);
+    rebuildStoreFilter();
+    ensureStoreCategoryVisible();
+    if (!detailId.empty()) {
+        for (size_t i = 0; i < storeReleases.size(); ++i)
+            if (storeReleases[i].id == detailId) {
+                showStoreDetail((int)i);
+                storeDetailScroll = previousDetailScroll;
+                storeGalleryScroll =
+                    std::min(previousGalleryScroll,
+                             std::max(0, (int)storeGalleryPaths.size() * galleryStep - 12 - 860));
+                break;
+            }
+    }
+    startupLog.mark("store.catalog.ui.refreshed");
+    redraw = true;
+}
+std::vector<StoreIconLoader::Ready> readyStoreCards;
+if (storeIconLoader.takeReady(readyStoreCards) && storeOpen) {
+    for (auto &ready : readyStoreCards) {
+        if (ready.w == galleryW && ready.h == galleryH) {
+            if (storeDetail >= 0 &&
+                std::find(storeGalleryPaths.begin(), storeGalleryPaths.end(), ready.path) !=
+                    storeGalleryPaths.end() &&
+                !storeGalleryTextures.count(ready.path)) {
+                auto *texture = storeTextureFromRgba(ready.rgba, ready.w, ready.h);
+                if (texture)
+                    storeGalleryTextures[ready.path] = texture;
+            }
+            continue;
+        }
+        for (size_t i = 0; i < storeReleases.size(); i++) {
+            if (storeReleases[i].id != ready.id)
+                continue;
+            SDL_Texture **target = nullptr;
+            if (ready.w == storeTitleIconSize && ready.h == storeTitleIconSize) {
+                if (storeIconCachePath(storeAssetDir, storeReleases[i]) != ready.path)
+                    continue;
+                target = &storeTitleIcons[i];
+            } else {
+                std::string url = storeCardImageUrl(storeReleases[i]);
+                if (storeImageCachePath(storeAssetDir, storeReleases[i], url) != ready.path)
+                    continue;
+                target = &storeCardTextures[i];
+            }
+            if (!*target) {
+                *target = storeTextureFromRgba(ready.rgba, ready.w, ready.h);
+                if (*target)
+                    storeResidentCards.insert(i);
+            }
+            break;
+        }
+    }
+    redraw = true;
+}
+if (testLanguage && frame >= 1 && frame <= 7) {
+    SDL_Event key{};
+    key.type = SDL_KEYDOWN;
+    key.key.keysym.sym =
+        frame == 1 ? SDLK_s : (frame <= 5 ? SDLK_UP : (frame == 6 ? SDLK_RIGHT : SDLK_ESCAPE));
+    SDL_PushEvent(&key);
+}
+if (testSettings && frame >= 1 && frame <= 3) {
+    SDL_Event key{};
+    key.type = SDL_KEYDOWN;
+    key.key.keysym.sym = frame == 1 ? SDLK_s : (frame == 2 ? SDLK_RIGHT : SDLK_ESCAPE);
+    SDL_PushEvent(&key);
+}
+if (testLaunch && frame == 1) {
+    SDL_Event key{};
+    key.type = SDL_KEYDOWN;
+    key.key.keysym.sym = SDLK_RETURN;
+    SDL_PushEvent(&key);
+}
+if (testWake && !wakeInjected && frame >= 1) {
+    SDL_Event key{};
+    key.type = SDL_KEYDOWN;
+    key.key.keysym.sym = SDLK_UNKNOWN;
+    SDL_PushEvent(&key);
+    wakeInjected = true;
+}
+if (testCategory && frame >= 1 && frame <= 4) {
+    SDL_Event key{};
+    key.type = SDL_KEYDOWN;
+    key.key.keysym.sym = frame == 1 ? SDLK_c : (frame <= 3 ? SDLK_RIGHT : SDLK_RETURN);
+    SDL_PushEvent(&key);
+}
+if (testControls && frame >= 1 && frame <= 4) {
+    SDL_Event key{};
+    key.type = SDL_KEYDOWN;
+    key.key.keysym.sym = frame == 1 ? SDLK_RIGHT : (frame == 2 ? SDLK_f : SDLK_e);
+    SDL_PushEvent(&key);
+}
+
+// Разбираем все накопленные события SDL. Первое нажатие после затемнения одновременно будит экран и передается обычным обработчикам.
+SDL_Event e;
+while (!quit && SDL_PollEvent(&e))
+    handleInputEvent(e, redraw);
+if (quit)
+    break;
+#ifdef __vita__
+// Vita SDL2 не всегда передает событие возврата в foreground.
+// Системный Resume дает дополнительный сигнал для восстановления интерфейса и FTP.
+static Uint32 nextSystemEventCheck = 0;
+Uint32 systemEventNow = SDL_GetTicks();
+if (SDL_TICKS_PASSED(systemEventNow, nextSystemEventCheck)) {
+    nextSystemEventCheck = systemEventNow + 250u;
+    SceAppMgrSystemEvent systemEvent{};
+    if (sceAppMgrReceiveSystemEvent(&systemEvent) >= 0 &&
+        systemEvent.systemEvent == SCE_APPMGR_SYSTEMEVENT_ON_RESUME) {
+        startupLog.mark("power.app.resume.system_event");
+        if (!storeKeyboardOpen && !renameOpen)
+            resumeDownloadsFromSystemUi();
+        ftpRestartPending = true;
+        idleDisplayOff = false;
+        lastInput = systemEventNow;
+        scePowerRequestDisplayOn();
+        redraw = true;
+    }
+}
+if (renameOpen) {
+    bool visibleIme = SDL_IsScreenKeyboardShown(window) == SDL_TRUE;
+    renameImeSeen = renameImeSeen || visibleIme;
+    if (!visibleIme && (renameImeSeen || SDL_GetTicks() - renameStarted > 5000u)) {
+        closeRename(!renameReplace);
+        redraw = true;
+    }
+}
+// Обрабатываем состояние системной клавиатуры поиска и принимаем результат после закрытия диалога.
+if (storeOpen && storeKeyboardOpen) {
+    Uint32 nowKeyboard = SDL_GetTicks();
+    bool imeVisible = SDL_IsScreenKeyboardShown(window) == SDL_TRUE;
+    if (imeVisible)
+        storeKeyboardSeen = true;
+    if (imeVisible != lastImeVisible) {
+        char state[40];
+        std::snprintf(state, sizeof(state), "shown=%d", imeVisible ? 1 : 0);
+        startupLog.mark("store.search.ime_state", state);
+        lastImeVisible = imeVisible;
+    }
+    if (nowKeyboard - lastImeHeartbeat >= 1000) {
+        char state[96];
+        std::snprintf(state, sizeof(state), "shown=%d seen=%d focused=%d text_len=%u",
+                      imeVisible ? 1 : 0, storeKeyboardSeen ? 1 : 0, storeSearchFocused ? 1 : 0,
+                      (unsigned)storeSearch.size());
+        startupLog.mark("store.search.heartbeat", state);
+        lastImeHeartbeat = nowKeyboard;
+    }
+    if ((storeKeyboardSeen && !imeVisible) ||
+        (nowKeyboard - storeKeyboardStart > 5000 && !imeVisible)) {
+        storeKeyboardOpen = false;
+        storeSearchFocused = false;
+        storeSearchReplaceOnInput = false;
+        redraw = true;
+        startupLog.mark("store.search.keyboard.closed");
+    }
+}
+#endif
+
+if (libAsync) {
+    std::vector<App> scannedApps;
+    if (libLoader.take(scannedApps)) {
+        psvitaAliveCheckRequested = true;
+        applyPsvitaAliveCatalog(scannedApps, psvitaAlivePath);
+        applyMetaCache(scannedApps, metaCache);
+        applyStoreUpdates(scannedApps, storeReleases);
+        for (const auto &entry : storePendingCards)
+            if (std::none_of(scannedApps.begin(), scannedApps.end(),
+                             [&](const App &a) { return a.id == entry.first; }))
+                scannedApps.push_back(entry.second);
+        bool pendingInstallFound =
+            !pendingInstalledTitleId.empty() &&
+            std::any_of(scannedApps.begin(), scannedApps.end(), [&](const App &app) {
+                return !app.isVpk && app.id == pendingInstalledTitleId;
+            });
+        bool activityChanged =
+            reconcileActivity(launchHistory, scannedApps, apps,
+                              pendingInstalledTitleId.empty() || pendingInstallFound);
+        if (activityChanged)
+            saveHistory(historyPath, launchHistory);
+        bool listChanged = scannedApps.size() != apps.size();
+        if (!listChanged) {
+            for (size_t i = 0; i < apps.size(); ++i) {
+                if (apps[i].id != scannedApps[i].id || apps[i].title != scannedApps[i].title ||
+                    apps[i].description != scannedApps[i].description ||
+                    apps[i].dirMtime != scannedApps[i].dirMtime) {
+                    listChanged = true;
+                    break;
+                }
+            }
+        }
+        if (listChanged || pendingInstallFound || activityChanged) {
+            std::string prevId =
+                (!visible.empty() && selected >= 0 && selected < (int)visible.size())
+                    ? apps[visible[selected]].id
+                    : "";
+            std::string installedFocusId;
+            if (!pendingInstalledTitleId.empty()) {
+                auto installed =
+                    std::find_if(scannedApps.begin(), scannedApps.end(), [&](const App &app) {
+                        return !app.isVpk && app.id == pendingInstalledTitleId;
+                    });
+                if (installed != scannedApps.end()) {
+                    installedFocusId = installed->id;
+                    category = effectiveCategory(*installed);
+                    pendingInstalledTitleId.clear();
+                }
+            }
+            if (coverAsync) {
+                coverLoader.pauseAndWait();
+                coverLoader.clear();
+                coverLoader.resume();
+            }
+            apps = std::move(scannedApps);
+            coverAtlas.init(apps.size());
+            iconChecked.assign(apps.size(), false);
+            cardScales.assign(apps.size(), .85f);
+            diskPrewarmed.assign(apps.size(), false);
+            recountPrewarm();
+            cardPositions.clear();
+            cardSides.clear();
+            refresh(true, false, false);
+            if (!installedFocusId.empty() && metaAsync)
+                metaSync.request(metaCachePath, apps);
+            if (!installedFocusId.empty()) {
+                for (size_t j = 0; j < visible.size(); ++j)
+                    if (apps[visible[j]].id == installedFocusId) {
+                        selected = (int)j;
+                        scroll = scrollTarget(visible, apps, category, selected);
+                        layoutReset = true;
+                        break;
+                    }
+            } else if (!prevId.empty()) {
+                for (size_t j = 0; j < visible.size(); ++j) {
+                    if (apps[visible[j]].id == prevId) {
+                        selected = (int)j;
+                        scroll = scrollTarget(visible, apps, category, selected);
+                        layoutReset = true;
+                        break;
+                    }
+                }
+            }
+            if (firstUiPresentLogged)
+                queueVisibleCovers();
+            storageInfo = readStorageInfo();
+            redraw = true;
+        }
+        pendingCacheCleanup = true;
+    }
+}
+
+if (metaAsync) {
+    std::unordered_map<std::string, MetaCacheEntry> updatedMeta;
+    if (metaSync.take(updatedMeta)) {
+        metaCache = std::move(updatedMeta);
+        std::string prevId = (!visible.empty() && selected >= 0 && selected < (int)visible.size())
+                                 ? apps[visible[selected]].id
+                                 : "";
+        applyPsvitaAliveCatalog(apps, psvitaAlivePath);
+        applyMetaCache(apps, metaCache);
+        applyStoreUpdates(apps, storeReleases);
+        refresh(false);
+        if (!prevId.empty()) {
+            for (size_t j = 0; j < visible.size(); ++j) {
+                if (apps[visible[j]].id == prevId) {
+                    selected = (int)j;
+                    break;
+                }
+            }
+        }
+        if (!pendingUpdateId.empty()) {
+            auto pending = std::find_if(apps.begin(), apps.end(),
+                                        [&](const App &app) { return app.id == pendingUpdateId; });
+            if (pending != apps.end()) {
+                char detail[224];
+                std::snprintf(detail, sizeof(detail),
+                              "app=%s titleid=%s installed=%s latest=%s url_len=%u has_update=%d",
+                              pending->id.c_str(), metadataId(*pending).c_str(),
+                              pending->version.c_str(), pending->latestVersion.c_str(),
+                              (unsigned)pending->latestVpkUrl.size(),
+                              hasAvailableUpdate(*pending) ? 1 : 0);
+                startupMark("update.link.applied", detail);
+            }
+            if (pending != apps.end() && hasAvailableUpdate(*pending) &&
+                !pending->latestVpkUrl.empty()) {
+                if (updates.enqueue(*pending)) {
+                    char detail[128];
+                    std::snprintf(detail, sizeof(detail), "id=%s version=%s url_len=%u",
+                                  pending->id.c_str(), pending->latestVersion.c_str(),
+                                  (unsigned)pending->latestVpkUrl.size());
+                    startupMark("update.queue.added", detail);
+                    pendingUpdateId.clear();
+                    notice.clear();
+                    noticeUntil = 0;
+                }
+            } else if (!metaSync.isBusy()) {
+                startupMark("update.queue.link_missing",
+                            pending == apps.end() ? "selected app missing after scan"
+                                                  : "metadata result has no usable download URL");
+                pendingUpdateId.clear();
+                notice.clear();
+                noticeUntil = 0;
+            }
+        }
+        queueAvailableUpdates();
+        redraw = true;
+    }
+}
+
+if (pendingCacheCleanup && !(libAsync && libLoader.isBusy()) &&
+    !(coverAsync && coverLoader.isBusy())) {
+    pendingCacheCleanup = false;
+    cleanupCoverCache(apps);
+}
+
+Uint32 repeatNow = SDL_GetTicks();
+// Левый стик использует отдельный повтор, чтобы не мешать крестовине.
+// Порог отпускания ниже порога отклонения и устраняет дрожание около центра.
+int stickX = 0, stickY = 0;
+#ifdef __vita__
+SceCtrlData stickState{};
+if (sceCtrlPeekBufferPositiveExt(0, &stickState, 1) > 0) {
+    stickX = ((int)stickState.lx - 128) * 256;
+    stickY = ((int)stickState.ly - 128) * 256;
+}
+#else
+if (pad) {
+    stickX = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX);
+    stickY = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
+}
+#endif
+int context = settingsOpen || categoryPicker || configureOpen || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
+                  ? 0
+                  : (storeOpen ? 2 : 1);
+int direction = 0;
+if (context) {
+    int threshold = stickDirection && context == stickContext ? 12000 : 18000;
+    if (std::abs(stickX) >= threshold &&
+        (context == 1 || std::abs(stickX) >= std::abs(stickY)))
+        direction = stickX < 0 ? 1 : 2;
+    else if (context == 2 && std::abs(stickY) >= threshold)
+        direction = stickY < 0 ? 3 : 4;
+}
+if (direction != stickDirection || context != stickContext) {
+    stickDirection = direction;
+    stickContext = context;
+    stickRepeat.direction = 0;
+    if (direction) {
+        stickRepeat.press(direction, repeatNow);
+        if (context == 2)
+            moveStoreSelection(direction == 1 ? -1 : direction == 2 ? 1 : 0,
+                               direction == 3 ? -1 : direction == 4 ? 1 : 0);
+        else if (!visible.empty())
+            selected = std::max(0, std::min((int)visible.size() - 1,
+                                           selected + (direction == 1 ? -1 : 1)));
+        lastInput = repeatNow;
+        if (idleDisplayOff) {
+#ifdef __vita__
+            scePowerRequestDisplayOn();
+#endif
+            idleDisplayOff = false;
+        }
+        redraw = true;
+    }
+}
+if (stickDirection) {
+    lastInput = repeatNow;
+    if (stickRepeat.poll(repeatNow)) {
+        // Полное отклонение ускоряет прокрутку длинных списков.
+        stickRepeat.next = repeatNow + (std::max(std::abs(stickX), std::abs(stickY)) > 26000 ? 70 : 120);
+        if (context == 2)
+            moveStoreSelection(direction == 1 ? -1 : direction == 2 ? 1 : 0,
+                               direction == 3 ? -1 : direction == 4 ? 1 : 0);
+        else if (!visible.empty())
+            selected = std::max(0, std::min((int)visible.size() - 1,
+                                           selected + (direction == 1 ? -1 : 1)));
+        redraw = true;
+    }
+}
+if (storeOpen) {
+    if (!storeKeyboardOpen && storeCategoryRepeat &&
+        SDL_TICKS_PASSED(repeatNow, nextStoreCategoryRepeat)) {
+        changeStoreCategory(storeCategoryRepeat);
+        nextStoreCategoryRepeat = repeatNow + 120;
+        redraw = true;
+    }
+    if (!storeKeyboardOpen && storeNavRepeat && SDL_TICKS_PASSED(repeatNow, nextStoreNavRepeat)) {
+        if (storeNavRepeat == 1)
+            moveStoreSelection(-1, 0);
+        else if (storeNavRepeat == 2)
+            moveStoreSelection(1, 0);
+        else if (storeNavRepeat == 3)
+            moveStoreSelection(0, -1);
+        else if (storeNavRepeat == 4)
+            moveStoreSelection(0, 1);
+        nextStoreNavRepeat = repeatNow + 120;
+        redraw = true;
+    }
+} else {
+    int movement = padRepeat.poll(repeatNow) + keyRepeat.poll(repeatNow);
+    if (movement && !visible.empty())
+        selected = std::max(0, std::min((int)visible.size() - 1, selected + movement));
+}
+if (selected < 0)
+    selected = 0;
+int current = visible.empty() ? -1 : visible[selected];
+if (current != old) {
+    redraw = true;
+    old = current;
+}
+
+SDL_Color targetBg = current >= 0 ? color(apps[current].accent) : SDL_Color{24, 38, 52, 255};
+if (!settings.values[2]) {
+    if (bgCurR != targetBg.r || bgCurG != targetBg.g || bgCurB != targetBg.b) {
+        bgCurR = targetBg.r;
+        bgCurG = targetBg.g;
+        bgCurB = targetBg.b;
+        redraw = true;
+    }
+} else {
+    float dr = targetBg.r - bgCurR;
+    float dg = targetBg.g - bgCurG;
+    float db = targetBg.b - bgCurB;
+    if (std::fabs(dr) > 0.25f || std::fabs(dg) > 0.25f || std::fabs(db) > 0.25f) {
+        bgCurR += dr * 0.28f;
+        bgCurG += dg * 0.28f;
+        bgCurB += db * 0.28f;
+        redraw = true;
+    } else if (bgCurR != targetBg.r || bgCurG != targetBg.g || bgCurB != targetBg.b) {
+        bgCurR = targetBg.r;
+        bgCurG = targetBg.g;
+        bgCurB = targetBg.b;
+        redraw = true;
+    }
+}
+bool bgAnimating =
+    settings.values[2] && (bgCurR != targetBg.r || bgCurG != targetBg.g || bgCurB != targetBg.b);
+
+if (cardLayout.update(visible, selected, settings.values[2] != 0, cardScales,
+                      cardPositions, cardSides))
+    redraw = true;
+bool pinned = !visible.empty() && pinnedStoreId(apps[visible[0]], category);
+int anchor = std::max(0, selected - (pinned ? 0 : 1));
+float targetScroll = cardPositions.empty()
+                         ? 0.f
+                         : (float)cardPositions[std::min(anchor, (int)cardPositions.size() - 1)];
+if (layoutReset) {
+    scroll = targetScroll;
+    layoutReset = false;
+}
+float distance = targetScroll - scroll;
+if (!settings.values[2] && distance != 0.f) {
+    scroll = targetScroll;
+    redraw = true;
+} else if (std::fabs(distance) > 0.5f) {
+    scroll += distance * .39f;
+    redraw = true;
+} else if (distance != 0.f) {
+    scroll = targetScroll;
+    redraw = true;
+}
+
+int firstVis = std::max(0, (int)(std::lower_bound(cardPositions.begin(), cardPositions.end(),
+                                                  (int)scroll - cardX - cardSize * 2 - 8) -
+                                 cardPositions.begin()));
+int lastVis = std::min((int)visible.size(),
+                       (int)(std::upper_bound(cardPositions.begin(), cardPositions.end(),
+                                              (int)scroll + screenWidth - cardX + cardSize + 8) -
+                             cardPositions.begin()));
+
+if (coverAsync) {
+    auto readyCovers = coverLoader.takeAll();
+    int coverRangeStart = std::max(0, std::min(firstVis, (int)visible.size()));
+    int coverRangeEnd = std::max(coverRangeStart, std::min(lastVis, (int)visible.size()));
+    for (auto &res : readyCovers) {
+        if (res.index >= 0 && res.index < (int)iconChecked.size()) {
+            if (!diskPrewarmed[res.index] && !apps[res.index].demo &&
+                apps[res.index].id != storeId) {
+                diskPrewarmed[res.index] = true;
+                prewarmDoneCount++;
+            }
+            if (res.surface) {
+                // Не загружаем в GPU обложки вкладки, с которой уже ушли.
+                auto begin = visible.begin() + coverRangeStart;
+                auto end = visible.begin() + coverRangeEnd;
+                if (std::find(begin, end, res.index) == end) {
+                    iconChecked[res.index] = false;
+                    SDL_FreeSurface(res.surface);
+                    continue;
+                }
+                if (coverAtlas.insert(res.index, res.surface, visible, coverRangeStart, coverRangeEnd)) {
+                    redraw = true;
+                } else {
+                    iconChecked[res.index] = false;
+                }
+                SDL_FreeSurface(res.surface);
+            }
+        } else if (res.surface) {
+            SDL_FreeSurface(res.surface);
+        }
+    }
+}
+
+Uint32 now = SDL_GetTicks();
+if (storeIntroPhase == 1 && now - storeIntroStarted >= 580) {
+    storeIntroPhase = 2;
+    storeRevealStarted = now;
+} else if (storeIntroPhase == 2 && now - storeRevealStarted >= 500) {
+    storeIntroPhase = 3;
+    storeRevealStarted = now;
+} else if (storeIntroPhase == 3 && now - storeRevealStarted >= 180)
+    storeIntroPhase = 0;
+if (storeIntroPhase)
+    redraw = true;
+// После перезапуска ждем подключения сети перед продолжением загрузки.
+if (downloadsRestoreNotBefore && SDL_TICKS_PASSED(SDL_GetTicks(), downloadsRestoreNotBefore) &&
+    !pausedDownloadsRestored && updateAsync && deviceStatus.network == 1) {
+    pausedDownloadsRestored = true;
+    updates.restorePausedDownload();
+}
+
+// Пока очередь работает, обновляем интерфейс для показа прогресса. Завершенные задания забираем отдельно, чтобы пересканировать библиотеку и обновить карточки.
+if (updates.busy())
+    redraw = true;
+std::vector<std::pair<std::string, bool>> updateResults;
+// После успешной установки переносим иконку в кеш установленного приложения, очищаем временные файлы и обновляем сведения библиотеки.
+if (updates.takeCompleted(updateResults)) {
+    bool activityUpdated = false;
+    for (const auto &result : updateResults) {
+        auto storeCard = storePendingCards.find(result.first);
+        if (storeCard != storePendingCards.end()) {
+            App card = storeCard->second;
+            storePendingCards.erase(storeCard);
+            if (result.second) {
+                if (coverAsync)
+                    coverLoader.pauseAndWait();
+                bool iconCached = cacheVpkIconForInstalledApp(card);
+                if (!iconCached) {
+                    auto release = std::find_if(
+                        storeReleases.begin(), storeReleases.end(),
+                        [&](const StoreRelease &r) { return r.id == card.packageTitleId; });
+                    if (release != storeReleases.end())
+                        iconCached = cacheStoreIconForInstalledApp(card, *release, storeAssetDir);
+                }
+                if (!iconCached)
+                    startupMark("store.install.icon.missing", card.packageTitleId.c_str());
+                if (coverAsync)
+                    coverLoader.resume();
+                removeInstalledArchive(card.packagePath);
+                pendingInstalledTitleId = card.packageTitleId;
+                storeVersions.record(card.packageTitleId, card.packageVersion);
+                if (touchActivity(launchHistory, card.packageTitleId)) {
+                    activityUpdated = true;
+                    saveHistory(historyPath, launchHistory);
+                }
+            } else {
+                announce(russianUi ? "Не удалось завершить установку"
+                                   : "Installation could not be completed");
+            }
+            if (libAsync)
+                libLoader.request(library, effectiveCachePath, catalogPath, homebrewCatalogPath,
+                                  true);
+            continue;
+        }
+        auto appIt = std::find_if(apps.begin(), apps.end(),
+                                  [&](const App &a) { return a.id == result.first; });
+        std::string installedPackage = updates.takeInstalledPackage(result.first);
+        if (!installedPackage.empty() && (appIt == apps.end() || !appIt->isVpk))
+            removeInstalledArchive(installedPackage);
+        if (result.second) {
+            const std::string activityId =
+                appIt != apps.end() && appIt->isVpk ? appIt->packageTitleId : result.first;
+            if (activityId != storeId && touchActivity(launchHistory, activityId)) {
+                activityUpdated = true;
+                saveHistory(historyPath, launchHistory);
+            }
+        }
+        if (appIt == apps.end() && result.second) {
+            if (libAsync)
+                libLoader.request(library, effectiveCachePath, catalogPath, homebrewCatalogPath,
+                                  true);
+        } else if (appIt != apps.end() && result.second) {
+            if (appIt->isVpk) {
+                if (coverAsync)
+                    coverLoader.pauseAndWait();
+                bool iconCached = cacheVpkIconForInstalledApp(*appIt);
+                if (coverAsync)
+                    coverLoader.resume();
+                removeInstalledArchive(appIt->packagePath);
+                if (!iconCached) {
+                    App installed = *appIt;
+                    installed.id = appIt->packageTitleId;
+                    installed.isVpk = false;
+                    removeTree(artPath(installed, "covers"));
+                }
+                pendingInstalledTitleId = appIt->packageTitleId;
+                notice.clear();
+                noticeUntil = 0;
+                if (libAsync)
+                    libLoader.request(library, effectiveCachePath, catalogPath, homebrewCatalogPath,
+                                      true);
+            } else {
+                appIt->version = appIt->latestVersion;
+                storeVersions.record(appIt->id, appIt->latestVersion);
+#ifdef __vita__
+                appIt->dirMtime = readDirMtime("ux0:app/" + appIt->id);
+#endif
+                // Сохраняем поля SFO без отображаемых метаданных.
+                auto rawCache = loadAppsCacheMap(effectiveCachePath);
+                auto raw = rawCache.find(appIt->id);
+                if (raw != rawCache.end()) {
+                    raw->second.version = appIt->version;
+                    raw->second.dirMtime = appIt->dirMtime;
+                    std::vector<App> rawApps;
+                    rawApps.reserve(rawCache.size());
+                    for (auto &entry : rawCache)
+                        rawApps.push_back(std::move(entry.second));
+                    saveAppsCache(effectiveCachePath, rawApps);
+                }
+            }
+        } else if (!result.second)
+            announce(
+                tr(appIt != apps.end() && appIt->isVpk ? "Installation failed" : "Update failed"));
+        updates.clearFinishedProgress(result.first);
+    }
+    if (activityUpdated)
+        refreshActivityOrder();
+    redraw = true;
+}
+#ifdef __vita__
+// PS обычно перехватывается оболочкой. Если бит доступен, ставим загрузки
+// на паузу. Снятие бита само по себе не означает возврат из меню.
+if (!storeKeyboardOpen) {
+    SceCtrlData padState{};
+    if (sceCtrlPeekBufferPositiveExt(0, &padState, 1) > 0 &&
+        (padState.buttons & SCE_CTRL_PSBUTTON))
+        pauseDownloadsForSystemUi();
+}
+#endif
+// Долгая пауза обычно означает выход Vita из сна.
+// Перезапускаем FTP: старый сокет может числиться активным после отключения.
+if ((Uint32)(now - previousLoopTick) > 10000) {
+    ftpRestartPending = true;
+    lastInput = now;
+#ifdef __vita__
+    if (idleDisplayOff) {
+        int result = scePowerRequestDisplayOn();
+        char detail[48];
+        std::snprintf(detail, sizeof detail, "result=%08X", (unsigned)result);
+        startupLog.mark("power.display.on.after_resume", detail);
+        idleDisplayOff = false;
+        redraw = true;
+    }
+#endif
+}
+previousLoopTick = now;
+#ifdef __vita__
+if (ftpRestartPending) {
+    ftpRestartPending = false;
+    deviceStatus = readDeviceStatus();
+    if (settings.values[8]) {
+        ftp.stop();
+        ftp.retryAt = 0;
+        ftp.update(deviceStatus);
+    } else
+        ftp.stop();
+    nextStatusUpdate = now + 3000;
+    redraw = true;
+}
+#endif
+if (ftp.sample() && ftp.uploading)
+    redraw = true;
+static bool previousUpload = false;
+if (previousUpload != ftp.uploading) {
+    if (previousUpload && !ftp.uploading) {
+        storageInfo = readStorageInfo();
+    }
+    previousUpload = ftp.uploading;
+    redraw = true;
+}
+
+// Пока открыт ввод текста, таймеры экрана и автосна не отсчитываются.
+bool textEntryActive = renameOpen || (storeOpen && storeKeyboardOpen);
+if (textEntryActive && idleDisplayOff) {
+#ifdef __vita__
+    scePowerRequestDisplayOn();
+#endif
+    idleDisplayOff = false;
+    redraw = true;
+}
+// Удерживаемое направление также считается активностью пользователя.
+if (textEntryActive || keyRepeat.direction || padRepeat.direction)
+    lastInput = now;
+// Затемнение экрана и автосон рассчитываются независимо. Выключенный экран сам по себе не означает переход системы в сон.
+// Старые индексы сохраняем для совместимости с существующими настройками.
+const Uint32 dimDelays[] = {0, 3000, 10000, 30000, 60000, 5000};
+Uint32 dimDelay = dimDelays[settings.values[5]];
+bool screenDimmed = !textEntryActive && dimDelay > 0 && (Uint32)(now - lastInput) >= dimDelay;
+if (screenDimmed != wasDimmed) {
+    wasDimmed = screenDimmed;
+    redraw = true;
+}
+bool oledOff = idleDisplayOff || (screenDimmed && settings.values[6] == 5);
+
+// Активная передача удерживает систему от автосна. Подключенный клиент также препятствует отключению FTP по бездействию.
+bool ftpClientConnected = false;
+#ifdef __vita__
+ftpClientConnected = ftpvita_get_client_count() > 0;
+#endif
+bool ftpActivity = ftp.uploading;
+#ifdef __vita__
+ftpActivity = ftpActivity || ftpvita_get_transfer_count() > 0;
+#endif
+#ifdef __vita__
+if (ftpActivity && SDL_TICKS_PASSED(now, nextPowerTick)) {
+    sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+    nextPowerTick = now + 2000;
+}
+#endif
+const Uint32 ftpIdleDelays[] = {15000, 60000, 180000, 300000, 600000, 0};
+Uint32 ftpIdleTimeout = ftpIdleDelays[settings.ftpIdleTimeout];
+bool ftpIdle = ftpIdleTimeout > 0 && (Uint32)(now - lastInput) >= ftpIdleTimeout && !ftp.uploading
+               && !ftpClientConnected;
+if (settings.values[8]) {
+    if (ftpIdle) {
+        if (ftp.running) {
+            ftp.stop();
+            redraw = true;
+        }
+    } else if (!ftp.running && deviceStatus.network == 1) {
+        ftp.update(deviceStatus);
+        if (ftp.running)
+            redraw = true;
+    }
+}
+
+if (firstUiPresentLogged && (!storageInitialized || SDL_TICKS_PASSED(now, nextStorageUpdate))) {
+    if (!storageInitialized)
+        startupLog.mark("storage.info.read.begin");
+    StorageInfo updatedStorage = readStorageInfo();
+    if (!storageInitialized) {
+        storageInitialized = true;
+        startupLog.mark("storage.info.read.done");
+    }
+    nextStorageUpdate = now + 15000;
+    if (updatedStorage.freeBytes != storageInfo.freeBytes ||
+        updatedStorage.totalBytes != storageInfo.totalBytes) {
+        storageInfo = updatedStorage;
+        redraw = true;
+    }
+}
+
+if (SDL_TICKS_PASSED(now, nextStatusUpdate)) {
+#ifdef __vita__
+    if (!networkBootstrap.isFinished()) {
+        nextStatusUpdate = now + 100;
+    } else {
+#endif
+        if (!firstDeviceStatusLogged)
+            startupLog.mark("device.status.first.read.begin");
+        DeviceStatus updated = readDeviceStatus();
+        if (!firstDeviceStatusLogged) {
+            startupLog.mark("device.status.first.read.done");
+            firstDeviceStatusLogged = true;
+        }
+        Uint32 statusInterval = screenDimmed ? 5000u : (ftpIdle ? 15000u : 3000u);
+        nextStatusUpdate = now + statusInterval;
+        if (updated.battery != deviceStatus.battery || updated.network != deviceStatus.network ||
+            wifiBars(updated.wifiPercent) != wifiBars(deviceStatus.wifiPercent) ||
+            updated.charging != deviceStatus.charging ||
+            updated.powerOnline != deviceStatus.powerOnline ||
+            updated.airplaneMode != deviceStatus.airplaneMode || updated.ip != deviceStatus.ip)
+            redraw = true;
+        if (updated.powerOnline != deviceStatus.powerOnline)
+            sleepPowerChanged = now;
+        deviceStatus = updated;
+        std::string previousAddress = ftp.address;
+        if (settings.values[8] && !ftpIdle)
+            ftp.update(deviceStatus);
+        else
+            ftp.stop();
+        if (previousAddress != ftp.address)
+            redraw = true;
+#ifdef __vita__
+    }
+#endif
+}
+
+bool libScanning = libAsync && libLoader.isBusy();
+bool metaScanning = metaAsync && metaSync.isBusy();
+if (networkChecksReady && metaAsync && SDL_TICKS_PASSED(now, nextMetaSyncAt) && !metaSync.isBusy() && !updates.busy() &&
+    !libScanning && deviceStatus.network == 1 && !ftp.uploading && !apps.empty()) {
+    nextMetaSyncAt = now + 15u * 60u * 1000u;
+    lastMetaSyncTime = (int64_t)time(nullptr);
+    writeMetaCheckTime(metaCheckPath, lastMetaSyncTime);
+    metaSync.request(metaCachePath, apps);
+}
+
+if (coverAsync && !libScanning && !screenDimmed && (Uint32)(now - lastInput) >= prewarmIdleMs) {
+    if (!coverLoader.isBusy()) {
+        for (size_t i = 0; i < apps.size(); ++i) {
+            if (!diskPrewarmed[i]) {
+                diskPrewarmed[i] = true;
+                prewarmDoneCount++;
+                coverLoader.request((int)i, apps[i], true);
+                break;
+            }
+        }
+    }
+}
+
+// Автосон гасит дисплей. Переход в системный сон остается за Vita.
+// Фоновые операции и питание от сети удерживают систему от автосна.
+const Uint32 sleepDelays[] = {0, 60000, 180000, 300000, 600000, 900000};
+#ifdef __vita__
+bool preventSystemSleep = textEntryActive || deviceStatus.powerOnline ||
+                          (updates.busy() && !systemUiPausedDownloads) || ftpActivity;
+if (preventSystemSleep && !powerSleepLock) {
+    powerSleepLock = sceKernelPowerLock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND) >= 0;
+} else if (!preventSystemSleep && powerSleepLock) {
+    sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+    powerSleepLock = false;
+}
+#endif
+Uint32 sleepDelay = deviceStatus.powerOnline ? 0 : sleepDelays[settings.values[7]];
+if (!textEntryActive && sleepDelay > 0 && !idleDisplayOff && (Uint32)(now - lastInput) >= sleepDelay &&
+    (Uint32)(now - sleepPowerChanged) >= sleepDelay) {
+#ifdef __vita__
+    int result = scePowerRequestDisplayOff();
+    char detail[48];
+    std::snprintf(detail, sizeof detail, "result=%08X", (unsigned)result);
+    startupLog.mark("power.display.off", detail);
+    if (result >= 0) {
+        idleDisplayOff = true;
+        redraw = true;
+    } else {
+        // После отказа не повторяем запрос на каждом кадре.
+        lastInput = now;
+    }
+#else
+    lastInput = SDL_GetTicks();
+    announce("PREVIEW: Display off triggered");
+#endif
+}
+
+// Перерисовываем статичные элементы только при изменении минут, фазы зарядки или видимости уведомления.
+int64_t minute = (int64_t)time(nullptr) / 60;
+if (!oledOff && minute != displayedMinute) {
+    displayedMinute = minute;
+    redraw = true;
+}
+int chargePhase =
+    deviceStatus.charging && settings.values[10] && !screenDimmed ? (int)((now / 400) % 4) : -1;
+if (chargePhase != displayedChargePhase) {
+    displayedChargePhase = chargePhase;
+    redraw = true;
+}
+bool noticeVisible = noticeUntil != 0 && !SDL_TICKS_PASSED(now, noticeUntil);
+if (noticeVisible != noticeWasVisible) {
+    noticeWasVisible = noticeVisible;
+    redraw = true;
+}
+if (testIdle && SDL_TICKS_PASSED(now, idleTestStart + 1000)) {
+    bool ok = idleTestFrames <= 3;
+    fprintf(stderr, "idle: %s (%d redraws/s)\n", ok ? "PASS" : "FAIL", idleTestFrames);
+    resultCode = ok ? 0 : 2;
+    break;
+}
+if (quit)
+    break;

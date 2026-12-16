@@ -1,0 +1,16 @@
+start_category 0
+recent_sort 0
+animations 1
+descriptions 1
+profile 0
+dim_delay 0
+dim_strength 3
+auto_sleep 0
+ftp_auto 0
+transfer_speed 1
+charging_animation 0
+language 1
+hide_system_apps 0
+ftp_idle_timeout 0
+fps_limit 1
+hide_empty_categories 0

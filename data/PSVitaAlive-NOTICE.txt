@@ -1,0 +1,8 @@
+Catalog metadata source: PS Vita Alive Store (PSVitaAlive) and contributors.
+Sources: https://github.com/VegettoSan/PSVitaAlive
+Catalog license and attribution terms: data/source/psvitaalive/CATALOG_LICENSE.md
+The catalog contains historical CC0 data, newer CC BY 4.0 material where contributors hold the rights, and third-party information with separate rights. No endorsement is implied.
+
+Horizon modifications: normalized names, selected longer descriptions, created short English and Russian summaries, and added original manual descriptions for selected entries. Machine translations were produced offline with Argos Translate (Marian models): https://github.com/argosopentech/argos-translate
+
+No applications, images, game data or package URLs from PSVitaAlive are included.

@@ -1,0 +1,923 @@
+#pragma once
+
+// Очередь загрузки и установки обновлений и пакетов VPK.
+
+static std::string vpkSyntheticId(const std::string &path) {
+    char id[10];
+    snprintf(id, sizeof id, "VPK%06X", hashstr(path) & 0xffffffu);
+    return id;
+}
+struct UpdateJob {
+    std::string id, title, url, version, packageId, localPath;
+    bool autoInstall = true, packageInstall = false;
+    std::string gameUrl, gamePath;
+    bool storeInstall = false;
+    int stage = 0;
+};
+struct UpdateProgress {
+    std::string id, title;
+    uint64_t received = 0, total = 0;
+    int phase = 0;
+    bool packageInstall = false;
+};
+
+// Ограничивает частоту публикации прогресса, сохраняя немедленное обновление
+// при первом событии и появлении известного размера файла.
+struct DownloadProgressThrottle {
+    Uint32 lastPublished = 0;
+    uint64_t lastTotal = 0;
+    bool published = false;
+
+    bool shouldPublish(Uint32 now, uint64_t total) {
+        if (!published || total != lastTotal || (Uint32)(now - lastPublished) >= 100) {
+            published = true;
+            lastPublished = now;
+            lastTotal = total;
+            return true;
+        }
+        return false;
+    }
+};
+static std::string formatDownloadProgress(uint64_t received, uint64_t total, bool russian) {
+    const char *unit =
+        total >= 1024ULL * 1024 * 1024 ? (russian ? "ГБ" : "GB") : (russian ? "МБ" : "MB");
+    double divisor = total >= 1024ULL * 1024 * 1024 ? 1024.0 * 1024 * 1024 : 1024.0 * 1024;
+    char value[112];
+    std::snprintf(value, sizeof value, "%s (%.2f/%.2f %s)", russian ? "Загрузка" : "Downloading",
+                  received / divisor, total / divisor, unit);
+    return value;
+}
+
+// Рекурсивно удаляет временный каталог распаковки.
+static bool removeTree(const std::string &path) {
+#ifdef __vita__
+    SceIoStat st{};
+    if (sceIoGetstat(path.c_str(), &st) < 0)
+        return true;
+    if (SCE_S_ISDIR(st.st_mode)) {
+        SceUID d = sceIoDopen(path.c_str());
+        if (d >= 0) {
+            SceIoDirent ent{};
+            while (sceIoDread(d, &ent) > 0) {
+                std::string n = ent.d_name;
+                if (n != "." && n != "..")
+                    removeTree(path + "/" + n);
+                std::memset(&ent, 0, sizeof ent);
+            }
+            sceIoDclose(d);
+        }
+        return sceIoRmdir(path.c_str()) >= 0;
+    }
+    return sceIoRemove(path.c_str()) >= 0;
+#else
+    struct stat st{};
+    if (stat(path.c_str(), &st) != 0)
+        return true;
+    if (S_ISDIR(st.st_mode)) {
+        DIR *d = opendir(path.c_str());
+        if (!d)
+            return false;
+        while (dirent *e = readdir(d)) {
+            std::string n = e->d_name;
+            if (n != "." && n != "..")
+                removeTree(path + "/" + n);
+        }
+        closedir(d);
+        return rmdir(path.c_str()) == 0;
+    }
+    return std::remove(path.c_str()) == 0;
+#endif
+}
+
+// Удаляем архив только после успешного завершения задания.
+static void removeInstalledArchive(const std::string &path) {
+    if (path.empty())
+        return;
+    if (std::remove(path.c_str()) != 0) {
+        char detail[256];
+        std::snprintf(detail, sizeof(detail), "path=%s", path.c_str());
+        startupMark("install.archive.remove_failed", detail);
+    }
+}
+
+#ifdef __vita__
+static uint32_t readBe32(const uint8_t *p) {
+    return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
+}
+static void writeFakePackageHeader(const uint8_t *data, uint32_t size, uint8_t out[16]) {
+    SHA1_CTX ctx;
+    uint8_t digest[20], buf[64]{};
+    sha1_init(&ctx);
+    sha1_update(&ctx, data, size);
+    sha1_final(&ctx, digest);
+    std::memcpy(buf, digest + 4, 8);
+    std::memcpy(buf + 8, digest + 4, 8);
+    std::memcpy(buf + 16, digest + 12, 4);
+    buf[20] = digest[16];
+    buf[21] = digest[1];
+    buf[22] = digest[2];
+    buf[23] = digest[3];
+    std::memcpy(buf + 24, buf + 16, 8);
+    sha1_init(&ctx);
+    sha1_update(&ctx, buf, sizeof buf);
+    sha1_final(&ctx, digest);
+    std::memcpy(out, digest, 16);
+}
+// Подготавливает служебные данные пакета для установщика Vita.
+static bool makePackageHead(const std::string &folder) {
+    std::string headPath = folder + "/sce_sys/package/head.bin";
+    SceIoStat st{};
+    if (sceIoGetstat(headPath.c_str(), &st) >= 0)
+        return true;
+    auto values = sfo(folder + "/sce_sys/param.sfo");
+    auto title = values.find("TITLE_ID");
+    if (title == values.end() || !validId(title->second))
+        return false;
+    std::vector<uint8_t> image(head, head + size_head);
+    std::string content = "EP9000-" + title->second + "_00-0000000000000000";
+    auto cid = values.find("CONTENT_ID");
+    if (cid != values.end() && !cid->second.empty())
+        content = cid->second;
+    std::memset(image.data() + 0x30, 0, 48);
+    std::memcpy(image.data() + 0x30, content.data(), std::min<size_t>(content.size(), 48));
+    uint32_t len = readBe32(image.data() + 0xD0);
+    if (len + 16 > image.size())
+        return false;
+    uint8_t hmac[16];
+    writeFakePackageHeader(image.data(), len, hmac);
+    std::memcpy(image.data() + len, hmac, 16);
+    uint32_t off = readBe32(image.data() + 8);
+    len = readBe32(image.data() + 0x10);
+    uint32_t out = readBe32(image.data() + 0xD4);
+    if (len < 64 || off + len > image.size() || out + 16 > image.size())
+        return false;
+    writeFakePackageHeader(image.data() + off, len - 64, hmac);
+    std::memcpy(image.data() + out, hmac, 16);
+    len = readBe32(image.data() + 0xE8);
+    if (len + 16 > image.size())
+        return false;
+    writeFakePackageHeader(image.data(), len, hmac);
+    std::memcpy(image.data() + len, hmac, 16);
+    makeDirectories(folder + "/sce_sys/package");
+    FILE *f = std::fopen(headPath.c_str(), "wb");
+    if (!f)
+        return false;
+    bool ok = std::fwrite(image.data(), 1, image.size(), f) == image.size();
+    std::fclose(f);
+    return ok;
+}
+#endif
+
+// Управляет очередью загрузок и установок. Состояние передается интерфейсу через защищенные данные прогресса.
+struct UpdateService {
+    SDL_mutex *mutex = nullptr;
+    SDL_cond *cond = nullptr;
+    SDL_Thread *thread = nullptr;
+    bool stop = false, active = false, downloadActive = false, downloadPaused = false;
+    bool pauseSaveFailed = false;
+    std::atomic<bool> pauseRequested{false};
+    Uint32 retryAt = 0;
+    std::vector<UpdateJob> queue;
+    UpdateProgress progress;
+    std::vector<std::pair<std::string, bool>> completed;
+    std::map<std::string, std::string> installedPackages;
+    static std::string resumeStatePath() {
+#ifdef __vita__
+        return HORIZON_DATA_DIR "/update_resume.tsv";
+#else
+        return "build/update_resume.tsv";
+#endif
+    }
+    static void removeResumeState() {
+        std::string path = resumeStatePath();
+        std::remove(path.c_str());
+        std::remove((path + ".bak").c_str());
+        std::remove((path + ".tmp").c_str());
+    }
+    // Записывает параметры прерванной загрузки для продолжения после возврата.
+    static bool saveResumeState(const UpdateJob &job) {
+        std::string path = resumeStatePath(), temporary = path + ".tmp";
+        std::ofstream f(temporary, std::ios::trunc);
+        if (!f)
+            return false;
+        f << job.id << '\t' << sanitizeField(job.title) << '\t' << job.url << '\t' << job.version
+          << '\t' << job.packageId << '\t' << (job.autoInstall ? 1 : 0) << '\t' << job.gameUrl
+          << '\t' << job.gamePath << '\t' << (job.storeInstall ? 1 : 0) << '\t' << job.stage
+          << '\n';
+        f.flush();
+        bool ok = (bool)f;
+        f.close();
+        if (!ok || !f) {
+            std::remove(temporary.c_str());
+            return false;
+        }
+        return replaceWithBackup(path, temporary);
+    }
+    // Восстанавливает задание из сохраненного состояния.
+    static bool loadResumeState(UpdateJob &job) {
+        std::string path = resumeStatePath();
+        std::ifstream f(path);
+        if (!f) {
+            f.clear();
+            f.open(path + ".bak");
+        }
+        std::string line;
+        if (!std::getline(f, line))
+            return false;
+        std::vector<std::string> c;
+        std::istringstream row(line);
+        std::string field;
+        while (std::getline(row, field, '\t'))
+            c.push_back(field);
+        if (c.size() < 6 || !validId(c[0]) || c[2].rfind("https://", 0) != 0)
+            return false;
+        job = {c[0], c[1], c[2], c[3], c[4], {}, c[5] != "0", false};
+        if (c.size() >= 10) {
+            job.gameUrl = c[6];
+            job.gamePath = c[7];
+            job.storeInstall = c[8] == "1";
+            job.packageInstall = job.storeInstall;
+            job.stage = c[9] == "1" ? 1 : 0;
+        }
+        return true;
+    }
+    static uint64_t fileSize(const std::string &path) {
+        std::ifstream f(path, std::ios::binary | std::ios::ate);
+        if (!f)
+            return 0;
+        auto n = f.tellg();
+        return n > 0 ? (uint64_t)n : 0;
+    }
+    static std::string root() {
+#ifdef __vita__
+        return "ux0:data/Horizon/updates";
+#else
+        return "build/updates";
+#endif
+    }
+    // Обновляет состояние прогресса под мьютексом рабочего потока.
+    static void setProgress(UpdateService *self, const UpdateProgress &p) {
+        SDL_LockMutex(self->mutex);
+        self->progress = p;
+        if (self->cond)
+            SDL_CondBroadcast(self->cond);
+        SDL_UnlockMutex(self->mutex);
+    }
+    // Загружает пакет с поддержкой паузы и продолжения частичной загрузки.
+    static int download(const UpdateJob &job, const std::string &path, UpdateService *self) {
+        PerformanceScope perfScope("update.download");
+#ifdef __vita__
+        if (job.url.rfind("https://", 0) != 0)
+            return 0;
+        struct DownloadCtx {
+            UpdateService *self;
+            FILE *out;
+            const UpdateJob *job;
+            uint64_t offset, received, total;
+            bool writeFailed;
+            DownloadProgressThrottle throttle;
+            Uint32 lastCheckpoint = 0;
+            bool checkpointWritten = false;
+
+            void checkpoint() {
+                Uint32 now = SDL_GetTicks();
+                if (!checkpointWritten || (Uint32)(now - lastCheckpoint) >= 500u) {
+                    // Сначала сбрасываем буфер файла, затем сохраняем задание.
+                    if (std::fflush(out) == 0 && saveResumeState(*job)) {
+                        checkpointWritten = true;
+                        lastCheckpoint = now;
+                    }
+                }
+            }
+
+            void publish(uint64_t bytes) {
+                if (throttle.shouldPublish(SDL_GetTicks(), total))
+                    UpdateService::setProgress(self, {job->id, job->title, bytes, total, 1, false});
+            }
+        };
+        auto writeData = [](char *data, size_t size, size_t count, void *opaque) -> size_t {
+            auto *c = (DownloadCtx *)opaque;
+            if (size && count > SIZE_MAX / size)
+                return 0;
+            size_t n = size * count;
+            if (std::fwrite(data, 1, n, c->out) != n) {
+                c->writeFailed = true;
+                return 0;
+            }
+            c->received += n;
+            c->checkpoint();
+            c->publish(c->received);
+            return n;
+        };
+        auto progressData = [](void *opaque, curl_off_t dltotal, curl_off_t dlnow, curl_off_t,
+                               curl_off_t) -> int {
+            auto *c = (DownloadCtx *)opaque;
+            bool pause = c->self->pauseRequested.load(std::memory_order_relaxed);
+            if (dltotal > 0) {
+                c->total = c->offset + (uint64_t)dltotal;
+                uint64_t received = c->offset + (uint64_t)std::max<curl_off_t>(0, dlnow);
+                c->publish(received);
+            }
+            return pause ? 1 : 0;
+        };
+        uint64_t initialOffset = fileSize(path);
+        SDL_LockMutex(self->mutex);
+        self->downloadActive = true;
+        self->downloadPaused = false;
+        self->progress = {job.id, job.title, initialOffset, 0, 1, false};
+        bool pauseBeforeStart = self->pauseRequested;
+        SDL_UnlockMutex(self->mutex);
+        if (pauseBeforeStart) {
+            bool saved = saveResumeState(job);
+            SDL_LockMutex(self->mutex);
+            self->downloadActive = false;
+            self->downloadPaused = saved;
+            self->pauseSaveFailed = !saved;
+            SDL_CondBroadcast(self->cond);
+            SDL_UnlockMutex(self->mutex);
+            return -1;
+        }
+        for (int attempt = 0; attempt < 2; attempt++) {
+            uint64_t offset = attempt ? 0 : initialOffset;
+            if (attempt)
+                std::remove(path.c_str());
+            FILE *out = std::fopen(path.c_str(), offset ? "ab" : "wb");
+            if (!out)
+                break;
+            DownloadCtx ctx{self, out, &job, offset, offset, 0, false};
+            CURL *curl = curl_easy_init();
+            if (!curl) {
+                std::fclose(out);
+                break;
+            }
+            std::vector<char> caBundle;
+            if (!setCurlCaBundle(curl, caBundle)) {
+                startupMark("update.ca_bundle.failed", job.id.c_str());
+                curl_easy_cleanup(curl);
+                std::fclose(out);
+                break;
+            }
+            curl_easy_setopt(curl, CURLOPT_URL, job.url.c_str());
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "HorizonDash/0.8.0");
+            curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+            curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
+            curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+            curl_easy_setopt(curl, CURLOPT_TIMEOUT, 0L);
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+            curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
+            curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https");
+            curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
+            CURLcode writeFnResult = curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, +writeData);
+            CURLcode writeDataResult = curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
+            curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+            CURLcode progressFnResult =
+                curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, +progressData);
+            curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &ctx);
+            if (writeFnResult != CURLE_OK || writeDataResult != CURLE_OK ||
+                progressFnResult != CURLE_OK) {
+                startupMark("update.callback.setup_failed", job.id.c_str());
+                curl_easy_cleanup(curl);
+                std::fclose(out);
+                break;
+            }
+            if (offset)
+                curl_easy_setopt(curl, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)offset);
+            CURLcode result = curl_easy_perform(curl);
+            long httpCode = 0;
+            curl_off_t contentLength = -1;
+            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
+            curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &contentLength);
+            if (contentLength > 0)
+                ctx.total = ctx.offset + (uint64_t)contentLength;
+            SDL_LockMutex(self->mutex);
+            bool paused = self->pauseRequested;
+            SDL_UnlockMutex(self->mutex);
+            if (std::fflush(out) != 0)
+                ctx.writeFailed = true;
+            std::fclose(out);
+            char detail[224];
+            std::snprintf(
+                detail, sizeof(detail),
+                "id=%s curl=%d (%s) http=%ld offset=%llu received=%llu total=%llu pause=%d write_error=%d",
+                job.id.c_str(), (int)result, curl_easy_strerror(result), httpCode,
+                (unsigned long long)offset, (unsigned long long)ctx.received,
+                (unsigned long long)ctx.total, paused ? 1 : 0, ctx.writeFailed ? 1 : 0);
+            startupMark("update.download.result", detail);
+            curl_easy_cleanup(curl);
+            if (paused && result == CURLE_ABORTED_BY_CALLBACK) {
+                bool saved = saveResumeState(job);
+                SDL_LockMutex(self->mutex);
+                self->downloadActive = false;
+                self->downloadPaused = saved;
+                self->pauseSaveFailed = !saved;
+                SDL_CondBroadcast(self->cond);
+                SDL_UnlockMutex(self->mutex);
+                return -1;
+            }
+            if (result == CURLE_RANGE_ERROR && offset > 0)
+                continue;
+            // Сеть может быть еще не готова после запуска системы. Сохраняем
+            // частичный файл и задание для повторной попытки.
+            bool temporaryError =
+                result == CURLE_COULDNT_RESOLVE_HOST || result == CURLE_COULDNT_CONNECT ||
+                result == CURLE_OPERATION_TIMEDOUT || result == CURLE_RECV_ERROR ||
+                result == CURLE_SEND_ERROR || result == CURLE_PARTIAL_FILE ||
+                result == CURLE_GOT_NOTHING || httpCode == 429 || httpCode >= 500;
+            if (!ctx.writeFailed && temporaryError && saveResumeState(job)) {
+                SDL_LockMutex(self->mutex);
+                self->downloadActive = false;
+                SDL_CondBroadcast(self->cond);
+                SDL_UnlockMutex(self->mutex);
+                return -2;
+            }
+            bool ok = result == CURLE_OK && !ctx.writeFailed &&
+                      (httpCode == 200 || httpCode == 206) &&
+                      (ctx.total == 0 || ctx.received >= ctx.total);
+            if (ok) {
+                SDL_LockMutex(self->mutex);
+                self->downloadActive = false;
+                SDL_CondBroadcast(self->cond);
+                SDL_UnlockMutex(self->mutex);
+                return 1;
+            }
+            break;
+        }
+        SDL_LockMutex(self->mutex);
+        self->downloadActive = false;
+        SDL_CondBroadcast(self->cond);
+        SDL_UnlockMutex(self->mutex);
+        std::remove(path.c_str());
+        return 0;
+#else
+        (void)job;
+        (void)path;
+        (void)self;
+        return 0;
+#endif
+    }
+    // Передает распакованный пакет системному установщику Vita и ожидает результат.
+    static bool install(const UpdateJob &job, const std::string &folder, UpdateService *self) {
+        PerformanceScope perfScope("update.install");
+#ifdef __vita__
+        setProgress(self, {job.id, job.title, 0, 0, 2, job.packageInstall});
+        auto values = sfo(folder + "/sce_sys/param.sfo");
+        if (values.empty())
+            values = sfo(folder + "/param.sfo");
+        auto tid = values.find("TITLE_ID");
+        if (tid == values.end())
+            return false;
+        std::string packageId = tid->second;
+        for (char &c : packageId)
+            if (c >= 'a' && c <= 'z')
+                c -= 32;
+        if (packageId != job.packageId || !makePackageHead(folder))
+            return false;
+        uint32_t pafArgs[] = {0x400000, 0xEA60, 0x40000, 0, 0};
+        uint32_t optStorage[0x100]{};
+        optStorage[0] = 0;
+        optStorage[1] = (uint32_t)optStorage;
+        SceSysmoduleOpt *opt = (SceSysmoduleOpt *)optStorage;
+        SceSysmoduleOpt unloadOpt{};
+        if (sceSysmoduleLoadModuleInternalWithArg(SCE_SYSMODULE_INTERNAL_PAF, sizeof(pafArgs),
+                                                  pafArgs, opt) < 0)
+            return false;
+        if (sceSysmoduleLoadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL) < 0) {
+            sceSysmoduleUnloadModuleInternalWithArg(SCE_SYSMODULE_INTERNAL_PAF, 0, nullptr,
+                                                    &unloadOpt);
+            return false;
+        }
+        if (scePromoterUtilityInit() < 0) {
+            sceSysmoduleUnloadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL);
+            sceSysmoduleUnloadModuleInternalWithArg(SCE_SYSMODULE_INTERNAL_PAF, 0, nullptr,
+                                                    &unloadOpt);
+            return false;
+        }
+        int r = scePromoterUtilityPromotePkg(folder.c_str(), 0);
+        bool done = false, success = false;
+        if (r >= 0)
+            for (int i = 0; i < 1800 && !done; i++) {
+                int state = 1;
+                if (scePromoterUtilityGetState(&state) < 0)
+                    break;
+                if (state == 0) {
+                    int result = -1;
+                    if (scePromoterUtilityGetResult(&result) >= 0)
+                        success = result == 0;
+                    done = true;
+                } else
+                    SDL_Delay(100);
+            }
+        scePromoterUtilityExit();
+        sceSysmoduleUnloadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL);
+        sceSysmoduleUnloadModuleInternalWithArg(SCE_SYSMODULE_INTERNAL_PAF, 0, nullptr, &unloadOpt);
+        return done && success;
+#else
+        (void)job;
+        (void)folder;
+        (void)self;
+        return false;
+#endif
+    }
+    // Проверяет, что игровые данные будут распакованы в разрешенный каталог.
+    static bool validGamePath(const std::string &path, const std::string &id) {
+        if (path.rfind("ux0:data/", 0) == 0) {
+            std::string rest = path.substr(9);
+            return rest.empty() || safeZipPath(rest);
+        }
+        std::string app = "ux0:app/" + id + "/";
+        return validId(id) && path.rfind(app, 0) == 0 &&
+               (path.size() == app.size() || safeZipPath(path.substr(app.size())));
+    }
+    // Последовательно загружает VPK и игровые данные, распаковывает их и запускает установку.
+    static int runStoreJob(UpdateJob &job, UpdateService *self) {
+        PerformanceScope perfScope("store.install_job");
+        std::string base = root() + "/" + job.id, vpk = base + ".vpk", part = base + ".part",
+                    data = base + ".data.zip", dataPart = base + ".data.part",
+                    folder = base + ".extract";
+        if (!job.gameUrl.empty() && !validGamePath(job.gamePath, job.packageId))
+            return 0;
+        if (job.stage == 0) {
+            int result = download(job, part, self);
+            if (result <= 0)
+                return result;
+            std::remove(vpk.c_str());
+            if (std::rename(part.c_str(), vpk.c_str()) != 0)
+                return 0;
+        } else if (!fileSize(vpk))
+            return 0;
+        if (!job.gameUrl.empty()) {
+            job.stage = 1;
+            job.url = job.gameUrl;
+            int result = download(job, dataPart, self);
+            if (result <= 0)
+                return result;
+            std::remove(data.c_str());
+            if (std::rename(dataPart.c_str(), data.c_str()) != 0)
+                return 0;
+        }
+        // Не восстанавливаем скачивание как незавершенное во время установки.
+        removeResumeState();
+        setProgress(self, {job.id, job.title, 0, 0, 2, true});
+        bool ok = zipExtractAll(vpk, folder) && install(job, folder, self);
+        removeTree(folder);
+        if (!ok)
+            return 0;
+        if (!job.gameUrl.empty()) {
+            setProgress(self, {job.id, job.title, 0, 0, 5, true});
+            if (!extractGameFiles(data, job.gamePath))
+                return 0;
+            removeInstalledArchive(data);
+        }
+        std::remove(dataPart.c_str());
+        std::remove(part.c_str());
+        removeResumeState();
+        return 1;
+    }
+    // Рабочий поток последовательно обрабатывает очередь и публикует результаты для интерфейса.
+    static int run(void *data) {
+        auto *self = (UpdateService *)data;
+        for (;;) {
+            SDL_LockMutex(self->mutex);
+            while (!self->stop) {
+                if (self->queue.empty() || self->pauseRequested) {
+                    SDL_CondWait(self->cond, self->mutex);
+                    continue;
+                }
+                Sint32 wait = (Sint32)(self->retryAt - SDL_GetTicks());
+                if (self->retryAt && wait > 0) {
+                    SDL_CondWaitTimeout(self->cond, self->mutex, (Uint32)wait);
+                    continue;
+                }
+                self->retryAt = 0;
+                break;
+            }
+            if (self->stop) {
+                SDL_UnlockMutex(self->mutex);
+                break;
+            }
+            self->active = true;
+            SDL_UnlockMutex(self->mutex);
+#ifdef __vita__
+            bool powerLocked =
+                sceKernelPowerLock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND) >= 0;
+#endif
+            for (;;) {
+                SDL_LockMutex(self->mutex);
+                if (self->stop || self->queue.empty() || self->pauseRequested) {
+                    SDL_CondBroadcast(self->cond);
+                    SDL_UnlockMutex(self->mutex);
+                    break;
+                }
+                UpdateJob job = self->queue.front();
+                self->queue.erase(self->queue.begin());
+                SDL_UnlockMutex(self->mutex);
+                if (job.storeInstall) {
+                    makeDirectories(root());
+                    int result = runStoreJob(job, self);
+                    if (result == 0)
+                        removeResumeState();
+                    SDL_LockMutex(self->mutex);
+                    if (result < 0) {
+                        if (result == -2)
+                            self->retryAt = SDL_GetTicks() + 10000;
+                        self->queue.insert(self->queue.begin(), job);
+                        SDL_CondBroadcast(self->cond);
+                        SDL_UnlockMutex(self->mutex);
+                        break;
+                    }
+                    self->completed.push_back({job.id, result > 0});
+                    if (self->queue.empty())
+                        self->progress = {};
+                    SDL_UnlockMutex(self->mutex);
+                    continue;
+                }
+                std::string base = root() + "/" + job.id, part = base + ".part",
+                            vpk = job.localPath.empty() ? base + ".vpk" : job.localPath,
+                            folder = base;
+                makeDirectories(root());
+                int downloadResult = job.localPath.empty() ? download(job, part, self) : 1;
+                if (downloadResult < 0) {
+                    SDL_LockMutex(self->mutex);
+                    if (downloadResult == -2)
+                        self->retryAt = SDL_GetTicks() + 10000;
+                    self->queue.insert(self->queue.begin(), job);
+                    SDL_CondBroadcast(self->cond);
+                    SDL_UnlockMutex(self->mutex);
+                    break;
+                }
+                bool ok = downloadResult > 0;
+                if (ok && job.localPath.empty()) {
+                    std::remove(vpk.c_str());
+                    ok = std::rename(part.c_str(), vpk.c_str()) == 0;
+                    if (ok)
+                        removeResumeState();
+                }
+                if (ok && job.localPath.empty() && !job.autoInstall) {
+                    setProgress(self, {job.id, job.title, fileSize(vpk), fileSize(vpk), 4, false});
+                    continue;
+                }
+                if (ok)
+                    setProgress(self, {job.id, job.title, 0, 0, 2, job.packageInstall});
+                ok = ok && zipExtractAll(vpk, folder) && install(job, folder, self);
+                removeTree(folder);
+                if (ok) {
+                    if (!job.packageInstall || job.localPath.empty())
+                        removeInstalledArchive(vpk);
+                    std::remove(part.c_str());
+                    removeResumeState();
+                }
+                SDL_LockMutex(self->mutex);
+                if (ok && job.packageInstall && !job.localPath.empty())
+                    self->installedPackages[job.id] = job.localPath;
+                self->completed.push_back({job.id, ok});
+                if (!ok && self->queue.empty())
+                    self->progress = {job.id, job.title, 0, 0, 3, job.packageInstall};
+                else if (ok && self->queue.empty())
+                    self->progress = {};
+                SDL_UnlockMutex(self->mutex);
+            }
+#ifdef __vita__
+            if (powerLocked)
+                sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+#endif
+            // Подтверждаем остановку только после выхода из обработки задания
+            // и освобождения блокировки питания.
+            SDL_LockMutex(self->mutex);
+            self->active = false;
+            SDL_CondBroadcast(self->cond);
+            SDL_UnlockMutex(self->mutex);
+        }
+        return 0;
+    }
+    bool start() {
+        mutex = SDL_CreateMutex();
+        cond = SDL_CreateCond();
+        if (!mutex || !cond)
+            return false;
+        thread = SDL_CreateThread(run, "update-queue", this);
+        return thread != nullptr;
+    }
+    void restorePausedDownload() {
+        if (!thread)
+            return;
+        UpdateJob job;
+        if (!loadResumeState(job))
+            return;
+        SDL_LockMutex(mutex);
+        queue.insert(queue.begin(), job);
+        if (cond)
+            SDL_CondSignal(cond);
+        SDL_UnlockMutex(mutex);
+        startupMark("update.resume.restored", job.id.c_str());
+    }
+    static std::string downloadedUpdatePath(const std::string &id) {
+        return root() + "/" + id + ".vpk";
+    }
+    bool hasDownloadedUpdate(const std::string &id) const {
+        return validId(id) && fileSize(downloadedUpdatePath(id)) > 0;
+    }
+    // Добавляет обновление приложения в очередь, учитывая режим автоматической установки.
+    bool enqueue(const App &a, bool autoInstall = true) {
+        if (!hasAvailableUpdate(a) || !thread)
+            return false;
+        std::string cached = downloadedUpdatePath(a.id);
+        bool haveCached = fileSize(cached) > 0;
+        if (!haveCached && a.latestVpkUrl.empty())
+            return false;
+        SDL_LockMutex(mutex);
+        if (progress.id == a.id && active) {
+            SDL_UnlockMutex(mutex);
+            return true;
+        }
+        for (const auto &j : queue)
+            if (j.id == a.id) {
+                SDL_UnlockMutex(mutex);
+                return true;
+            }
+        queue.push_back({a.id, a.title, a.latestVpkUrl, a.latestVersion, a.id,
+                         haveCached ? cached : "", autoInstall, false});
+        SDL_CondSignal(cond);
+        SDL_UnlockMutex(mutex);
+        return true;
+    }
+    static std::string storeJobId(const std::string &id) {
+        return vpkSyntheticId("store:" + id);
+    }
+    static std::string storePackagePath(const std::string &id) {
+        return root() + "/" + storeJobId(id) + ".vpk";
+    }
+    // Создает задание магазина с адресами VPK и игровых данных.
+    bool enqueueStore(const StoreRelease &r) {
+        if (!validId(r.id) || r.downloadUrl.rfind("https://", 0) != 0 || !thread ||
+            (r.gameFilesBytes && !r.gameFilesUrl.size()))
+            return false;
+        if (!r.gameFilesUrl.empty() && !validGamePath(r.gameFilesPath, r.id))
+            return false;
+        std::string id = storeJobId(r.id);
+        SDL_LockMutex(mutex);
+        if (progress.id == id && active) {
+            SDL_UnlockMutex(mutex);
+            return true;
+        }
+        for (const auto &j : queue)
+            if (j.id == id) {
+                SDL_UnlockMutex(mutex);
+                return true;
+            }
+        UpdateJob job{id, r.title, r.downloadUrl, r.version, r.id, "", true, true};
+        job.gameUrl = r.gameFilesUrl;
+        job.gamePath = r.gameFilesPath;
+        job.storeInstall = true;
+        queue.push_back(std::move(job));
+        SDL_CondSignal(cond);
+        SDL_UnlockMutex(mutex);
+        return true;
+    }
+    // Ставит локальный VPK в очередь установки.
+    bool enqueuePackage(const App &a) {
+        if (!a.isVpk || a.packagePath.empty() || !validId(a.packageTitleId) || !thread)
+            return false;
+        SDL_LockMutex(mutex);
+        if (progress.id == a.id && active) {
+            SDL_UnlockMutex(mutex);
+            return true;
+        }
+        for (const auto &j : queue)
+            if (j.id == a.id) {
+                SDL_UnlockMutex(mutex);
+                return true;
+            }
+        queue.push_back({a.id, a.title, "", "", a.packageTitleId, a.packagePath, true, true});
+        SDL_CondSignal(cond);
+        SDL_UnlockMutex(mutex);
+        return true;
+    }
+    UpdateProgress snapshot() {
+        if (!mutex)
+            return {};
+        SDL_LockMutex(mutex);
+        UpdateProgress p = progress;
+        SDL_UnlockMutex(mutex);
+        return p;
+    }
+    bool installing() {
+        UpdateProgress p = snapshot();
+        return p.phase == 2 || p.phase == 5;
+    }
+    // Останавливает загрузку перед запуском игры. Установка должна завершиться до передачи управления.
+    bool pauseForLaunch() {
+        if (!mutex)
+            return true;
+        SDL_LockMutex(mutex);
+        if (progress.phase == 2 || progress.phase == 5) {
+            SDL_UnlockMutex(mutex);
+            return false;
+        }
+        pauseRequested = true;
+        pauseSaveFailed = false;
+        if (cond)
+            SDL_CondBroadcast(cond);
+        // Сигнал о закрытии файла приходит раньше, чем поток отпускает
+        // блокировку питания. Ждем полного завершения его работы.
+        while (active && progress.phase != 2 && progress.phase != 5)
+            SDL_CondWait(cond, mutex);
+        if (!pauseSaveFailed && progress.phase != 2 && progress.phase != 5 &&
+            !downloadPaused && !queue.empty()) {
+            UpdateJob pending = queue.front();
+            SDL_UnlockMutex(mutex);
+            bool saved = saveResumeState(pending);
+            SDL_LockMutex(mutex);
+            downloadPaused = saved;
+        }
+        bool ok = !pauseSaveFailed && !active && progress.phase != 2 && progress.phase != 5 &&
+                  (queue.empty() || downloadPaused);
+        SDL_UnlockMutex(mutex);
+        return ok;
+    }
+    // Возобновляет работу очереди, если запуск игры не удался.
+    void resumeAfterLaunchFailure() {
+        if (!mutex)
+            return;
+        SDL_LockMutex(mutex);
+        pauseRequested = false;
+        downloadPaused = false;
+        pauseSaveFailed = false;
+        if (cond)
+            SDL_CondBroadcast(cond);
+        SDL_UnlockMutex(mutex);
+    }
+    bool busy() {
+        if (!mutex)
+            return false;
+        SDL_LockMutex(mutex);
+        bool b = active || !queue.empty();
+        SDL_UnlockMutex(mutex);
+        return b;
+    }
+    bool isQueued(const std::string &id) {
+        if (!mutex)
+            return false;
+        SDL_LockMutex(mutex);
+        bool b = progress.id == id && active;
+        for (const auto &j : queue)
+            if (j.id == id)
+                b = true;
+        SDL_UnlockMutex(mutex);
+        return b;
+    }
+    std::string takeInstalledPackage(const std::string &id) {
+        if (!mutex)
+            return {};
+        SDL_LockMutex(mutex);
+        auto it = installedPackages.find(id);
+        std::string path;
+        if (it != installedPackages.end()) {
+            path = it->second;
+            installedPackages.erase(it);
+        }
+        SDL_UnlockMutex(mutex);
+        return path;
+    }
+    // Передает завершенные задания интерфейсу и очищает список результатов.
+    bool takeCompleted(std::vector<std::pair<std::string, bool>> &out) {
+        if (!mutex)
+            return false;
+        SDL_LockMutex(mutex);
+        if (completed.empty()) {
+            SDL_UnlockMutex(mutex);
+            return false;
+        }
+        out.swap(completed);
+        SDL_UnlockMutex(mutex);
+        return true;
+    }
+    void clearFinishedProgress(const std::string &id) {
+        if (!mutex)
+            return;
+        SDL_LockMutex(mutex);
+        bool sameIdQueued = false;
+        for (const auto &job : queue)
+            if (job.id == id) {
+                sameIdQueued = true;
+                break;
+            }
+        if (progress.id == id && !sameIdQueued && (progress.phase == 2 || progress.phase == 3))
+            progress = {};
+        SDL_UnlockMutex(mutex);
+    }
+    // Останавливает рабочий поток перед освобождением ресурсов.
+    void close() {
+        if (thread) {
+            SDL_LockMutex(mutex);
+            stop = true;
+            SDL_CondSignal(cond);
+            SDL_UnlockMutex(mutex);
+            SDL_WaitThread(thread, nullptr);
+        }
+        if (cond)
+            SDL_DestroyCond(cond);
+        if (mutex)
+            SDL_DestroyMutex(mutex);
+    }
+};

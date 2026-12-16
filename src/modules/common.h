@@ -1,0 +1,45 @@
+#pragma once
+
+// Общие константы интерфейса и структуры данных.
+
+static void startupMark(const char *stage, const char *detail = nullptr);
+
+static constexpr int screenWidth = 960, screenHeight = 544;
+static constexpr int storeListX = 50, storeListRight = 910, storeListY = 113,
+                     storeListViewH = screenHeight - storeListY;
+static constexpr int storeFilterY = 76, storeFilterH = 30, storeCardW = 279, storeCardH = 178,
+                     storeCardStepX = 291, storeCardStepY = 186, storeGridColumns = 3,
+                     storeGridPadX = 0, storeGridPadY = 8, storeCardRadius = 9,
+                     storeTitleIconSize = 48, storeCardFadeH = storeCardH, storeFooterFadeH = 248;
+#if defined(HORIZON_GXM) && !defined(HORIZON_SDL2_TEST)
+static constexpr const char *appVersion = "0.8.1 GXM";
+#else
+static constexpr const char *appVersion = "0.8.0";
+#endif
+static constexpr int tabStartX = 76, tabY = 97, tabH = 34, tabGap = 13, tabPadding = 19,
+                     tabFont = 14;
+static constexpr int cardX = 50, cardY = 171, cardSize = 144, cardStep = 144;
+static constexpr const char *storeId = "HZNSTR001";
+static constexpr const char *pkgjId = "PKGJ00000";
+static const char *tabNames[] = {"All", "Homebrew", "Vita", "PSP", "PSOne", "App"};
+static constexpr int tabCount = sizeof(tabNames) / sizeof(tabNames[0]);
+
+struct App {
+    std::string id, title, category;
+    uint32_t accent = 0;
+    bool demo = false;
+    bool localTitle = false, localDescription = false;
+    bool isVpk = false;
+    std::string packagePath, packageTitleId, packageVersion, version, latestVersion, latestVpkUrl;
+    std::string imageRoot;
+    std::string description;
+    int64_t dirMtime = 0;
+    std::vector<std::string> wrappedDesc;
+    bool wrappedDescReady = false;
+};
+struct StoreRelease {
+    std::string platform, id, title, version, icon, description, date, category, fullDescription,
+        requirements, downloadUrl, gameFilesUrl, gameFilesPath;
+    std::vector<std::string> subcategories, screenshots;
+    uint64_t sizeBytes = 0, gameFilesBytes = 0;
+};

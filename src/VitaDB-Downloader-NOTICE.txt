@@ -1,0 +1,9 @@
+Horizon uses Vita homebrew package header generation based on the implementation
+in VitaDB Downloader by Rinnegatamante, with original package-header template
+and SHA-1 helper credited there to VitaShell/VHBB and Brad Conte respectively.
+The adapted implementation is distributed under GNU GPL version 3 or later.
+See VitaDB-Downloader-LICENSE.txt.
+
+Sources:
+https://github.com/Rinnegatamante/VitaDB-Downloader
+https://github.com/TheOfficialFloW/VitaShell

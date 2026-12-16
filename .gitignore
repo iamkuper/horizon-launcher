@@ -1,0 +1,18 @@
+.DS_Store
+/build/
+/build_vita/
+/device-metadata-backup/
+/apps_cache.tsv
+/meta_cache.tsv
+/meta_check_time.txt
+/settings.txt
+/data/store_icons/
+*.tmp
+*.part
+__pycache__/
+*.pyc
+
+/build_gxm/
+
+# Local fonts without redistribution permission
+/assets/fonts/SST*.TTF
