@@ -514,12 +514,14 @@ if (oledOff) {
             roundRect(64, 30, 8, 8, 4, {105, 116, 129, 245});
             roundRect(58, 42, 20, 12, 6, {105, 116, 129, 245});
         }
-        text(96, 22, HORIZON_APP_NAME, 16, {245, 249, 252, 245}, true);
-        std::string ftpProfileLine =
-            ftp.running && !ftp.boundIp.empty() ? ftp.boundIp : tr("FTP inactive");
-        // Имя показываем, только когда приставка на него уже отвечает.
-        if (ftp.running && !localName.name().empty())
-            ftpProfileLine = localName.name() + " · " + ftpProfileLine;
+        // Если horizon.local в сети уже занят, приставка отвечает на имя с номером.
+        std::string localTitle = localName.name();
+        if (localTitle.empty())
+            localTitle = "horizon.local";
+        localTitle[0] = 'H';
+        text(96, 22, localTitle, 16, {245, 249, 252, 245}, true);
+        const std::string ftpProfileLine =
+            ftp.running && !ftp.boundIp.empty() ? ftp.boundIp + ":1337" : tr("FTP inactive");
         text(96, 44, ftpProfileLine, 11, {220, 232, 242, 190});
         drawStatus(deviceStatus, !screenDimmed);
     }
@@ -807,7 +809,7 @@ if (oledOff) {
             for (int i = 0; i < tabCount; i++) {
                 int y = 170 + i * 40;
                 if (i == categoryChoice)
-                    roundRect(280, y, 400, 36, 6, {86, 144, 255, 180});
+                    roundRect(280, y, 400, 36, 6, {0, 0, 0, 130});
                 text(290, y + 6, i == 0 ? tr("Automatic") : tabNames[i], 17, {245, 249, 252, 255});
             }
         }
