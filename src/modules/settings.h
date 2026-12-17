@@ -9,7 +9,7 @@ enum AutoUpdate { autoOff, autoOn, autoOnCharge };
 struct Settings {
     int values[settingsCount] = {1, 0, 1, 1, 1, 2, 2, 0, 1, 1, 1, 0};
     int hideSystemApps = 0, ftpIdleTimeout = 5, fpsLimit = 1, hideEmptyCategories = 1,
-        autoDownloadUpdates = 0, autoInstallUpdates = 0, showHiddenApps = 0;
+        autoDownloadUpdates = 0, autoInstallUpdates = 0, showHiddenApps = 0, startAtBoot = 0;
 };
 // Выбирает один из двух поддерживаемых языков без диалога при первом запуске.
 static int systemDefaultLanguage() {
@@ -56,7 +56,7 @@ static const char *settingNames[] = {"Start category",
                                      "About Horizon",
                                      "Version"};
 static const int settingCounts[] = {6, 4, 2, 2, 2, 5, 6, 6, 2, 2, 2, 2};
-static constexpr int localSettingCount = 29;
+static constexpr int localSettingCount = 30;
 static const char *localSettingNames[] = {"System applications",
                                           "FTP idle timeout",
                                           "Frame rate",
@@ -70,7 +70,8 @@ static const char *localSettingNames[] = {"System applications",
                                           "Hidden applications",
                                           "All applications",
                                           "Browser transfer",
-                                          "Exit to LiveArea"};
+                                          "Exit to LiveArea",
+                                          "Start with the console"};
 struct SettingGroup {
     const char *name;
     const int *rows;
@@ -81,13 +82,13 @@ static const int settingsAppearanceRows[] = {11, 3, 2, 17};
 static const int settingsPowerRows[] = {5, 6, 7};
 static const int settingsNetworkRows[] = {22, 23, 27, 8, 16};
 static const int settingsStorageRows[] = {24, 26, 12};
-static const int settingsSystemRows[] = {21, 13, 28, 14, 20};
+static const int settingsSystemRows[] = {21, 29, 13, 28, 14, 20};
 static const SettingGroup settingsGroups[] = {{"Library", settingsLibraryRows, 5},
                                               {"Screen & Interface", settingsAppearanceRows, 4},
                                               {"Power & Brightness", settingsPowerRows, 3},
                                               {"Network", settingsNetworkRows, 5},
                                               {"Storage", settingsStorageRows, 3},
-                                              {"System", settingsSystemRows, 5}};
+                                              {"System", settingsSystemRows, 6}};
 static constexpr int settingsGroupCount = sizeof(settingsGroups) / sizeof(settingsGroups[0]);
 
 // Читает настройки и применяет значения по умолчанию для отсутствующих полей.
@@ -121,6 +122,8 @@ static Settings readSettings(const std::string &path) {
             result.autoDownloadUpdates = value;
         else if (key == "auto_install_updates" && value >= 0 && value < 3)
             result.autoInstallUpdates = value;
+        else if (key == "start_at_boot" && value >= 0 && value < 2)
+            result.startAtBoot = value;
         else if (key == "auto_update" && value >= 0 && value < 2) {
             result.autoDownloadUpdates = value;
             result.autoInstallUpdates = value;
@@ -148,7 +151,8 @@ static bool saveSettings(const std::string &path, const Settings &settings) {
           << "fps_limit " << settings.fpsLimit << '\n'
           << "hide_empty_categories " << settings.hideEmptyCategories << '\n'
           << "auto_download_updates " << settings.autoDownloadUpdates << '\n'
-          << "auto_install_updates " << settings.autoInstallUpdates << '\n';
+          << "auto_install_updates " << settings.autoInstallUpdates << '\n'
+          << "start_at_boot " << settings.startAtBoot << '\n';
         f.flush();
         if (!f) {
             f.close();
@@ -190,6 +194,8 @@ static std::string settingValue(const Settings &settings, int row) {
     }
     if (row == 25)
         return tr(settings.showHiddenApps ? "Show" : "Hide");
+    if (row == 29)
+        return tr(settings.startAtBoot ? "On" : "Off");
     if (row == 24)
         return formatSystemStorageLabel(readStorageInfo());
     if (row == 0)

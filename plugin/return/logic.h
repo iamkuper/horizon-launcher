@@ -105,4 +105,25 @@ static ReturnAction returnStep(ReturnLogic *r, const ReturnInput *in, unsigned n
     return returnNothing;
 }
 
+// Запуск Horizon вместе с приставкой. Пока оболочка не готова, система может потерять запрос,
+// поэтому повторяем его, но останавливаемся, как только открылось любое приложение.
+enum { bootAgain = 3000, bootAsks = 10 };
+typedef struct {
+    int asks, done;
+    unsigned since;
+} BootLogic;
+
+static int bootStep(BootLogic *b, const ReturnInput *in, unsigned now) {
+    if (b->done || (b->asks && now - b->since < bootAgain))
+        b->done |= in->horizon || in->game || in->other || in->cancel;
+    else if (in->horizon || in->game || in->other || in->cancel || b->asks >= bootAsks)
+        b->done = 1;
+    else {
+        b->asks++;
+        b->since = now;
+        return 1;
+    }
+    return 0;
+}
+
 #endif

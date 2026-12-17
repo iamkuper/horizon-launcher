@@ -769,8 +769,8 @@ if (oledOff) {
                 const int y = configureRowsY + i * configureRowStep;
                 const ConfigureItem item = configureItems[i];
                 if (configureChoice == i)
-                    roundRect(290, y, 380, 40, 6, {0, 0, 0, 130});
-                text(305, y + 8,
+                    roundRect(280, y, 400, 40, 6, {0, 0, 0, 130});
+                text(290, y + 8,
                      tr(item == ConfigureItem::category ? "Change category"
                         : item == ConfigureItem::rename ? "Rename"
                         : item == ConfigureItem::hide
@@ -807,8 +807,8 @@ if (oledOff) {
             for (int i = 0; i < tabCount; i++) {
                 int y = 170 + i * 40;
                 if (i == categoryChoice)
-                    roundRect(290, y, 380, 36, 6, {86, 144, 255, 180});
-                text(305, y + 6, i == 0 ? tr("Automatic") : tabNames[i], 17, {245, 249, 252, 255});
+                    roundRect(280, y, 400, 36, 6, {86, 144, 255, 180});
+                text(290, y + 6, i == 0 ? tr("Automatic") : tabNames[i], 17, {245, 249, 252, 255});
             }
         }
     }
@@ -911,7 +911,7 @@ if (oledOff) {
                 for (int i = 0; i < settingsGroupCount; i++) {
                     int y = 140 + i * 48;
                     if (i == settingsChoice)
-                        roundRect(50, y, 860, 42, 7, {0, 0, 0, 105});
+                        roundRect(34, y, 892, 42, 7, {0, 0, 0, 105});
                     text(50, y + 8, tr(settingsGroups[i].name), 19);
                 }
                 prompt(0, 50, "Select");
@@ -919,15 +919,16 @@ if (oledOff) {
                 prompt(4, closeX, "Close");
             } else {
                 const SettingGroup &group = settingsGroups[settingsPage - 1];
+                // Текст занимает всю ширину контента, подсветка выступает за него на 16 точек.
                 for (int i = 0; i < group.count; i++) {
                     int y = 145 + i * 58, row = group.rows[i];
                     if (i == settingsChoice)
-                        roundRect(50, y, 860, 48, 7, {0, 0, 0, 105});
+                        roundRect(34, y, 892, 48, 7, {0, 0, 0, 105});
                     text(50, y + 10, settingName(row), 18);
                     std::string value = row == 24 ? formatSystemStorageLabel(storageInfo)
                                         : row == 21 ? selfUpdateLabel()
                                                   : settingValue(settings, row);
-                    text(882 - textWidth(value, 16), y + 12, value, 16, {205, 224, 240, 230});
+                    text(910 - textWidth(value, 16), y + 12, value, 16, {205, 224, 240, 230});
                 }
                 prompt(6, 50, "Choose / Change");
                 int backX = 50 + 25 + textWidth("Choose / Change", 15) + 34;

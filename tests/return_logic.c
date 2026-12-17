@@ -102,6 +102,21 @@ int main(void) {
         memset(&r, 0, sizeof r);
         for (int i = 0; i < 20; i++)
             assert(step(0, 0, i % 2, 0) == returnNothing);
+        // Запуск вместе с приставкой: повторы до появления Horizon.
+        ReturnInput none = {0, 0, 0, 0}, horizon = {1, 0, 0, 0}, other = {0, 0, 1, 0};
+        BootLogic boot = {0, 0, 0};
+        int asks = 0;
+        for (int i = 0; i < 1000; i++)
+            asks += bootStep(&boot, &none, now += 100);
+        assert(asks == bootAsks && boot.done);
+        boot = (BootLogic){0, 0, 0};
+        assert(bootStep(&boot, &none, now) && !bootStep(&boot, &none, now + 100));
+        assert(!bootStep(&boot, &horizon, now + 200) && boot.done);
+        assert(!bootStep(&boot, &none, now + 60000));
+        boot = (BootLogic){0, 0, 0};
+        assert(!bootStep(&boot, &other, now) && boot.done);
+        boot = (BootLogic){0, 1, 0}; // Настройка выключена.
+        assert(!bootStep(&boot, &none, now));
     }
     puts("return logic: PASS");
 }

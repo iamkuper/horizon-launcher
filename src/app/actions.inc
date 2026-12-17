@@ -649,7 +649,8 @@ auto openTransfer = [&]() {
     transferOpen = true;
     lastInput = SDL_GetTicks();
 };
-int settingsPage = 0, settingsGroupChoice = 0;
+int settingsPage = std::min(previewSettingsPage, (int)settingsGroupCount), settingsGroupChoice = 0;
+settingsOpen = settingsPage > 0;
 auto selectedSetting = [&]() {
     if (settingsPage == 0)
         return -1;
@@ -1038,6 +1039,24 @@ auto installSelfUpdate = [&]() {
         announce("Could not start Horizon Updater");
 };
 
+// Плагин возврата узнает о запуске вместе с приставкой по файлу. Сверяем его и при старте:
+// полный сброс возвращает настройку к значению по умолчанию.
+auto applyStartAtBoot = [&]() {
+#ifdef __vita__
+    const char *mark = "ux0:data/Horizon/start_at_boot";
+    SceIoStat stat{};
+    if ((sceIoGetstat(mark, &stat) >= 0) == (settings.startAtBoot != 0))
+        return true;
+    if (!settings.startAtBoot)
+        return sceIoRemove(mark) >= 0;
+    sceIoMkdir("ux0:data/Horizon", 0777);
+    FILE *f = std::fopen(mark, "w");
+    return f && std::fclose(f) == 0;
+#else
+    return true;
+#endif
+};
+applyStartAtBoot();
 auto changeSetting = [&](int direction) {
     int row = selectedSetting();
     if (row >= 0 && row < settingsCount) {
@@ -1131,6 +1150,22 @@ auto changeSetting = [&](int direction) {
             lastMetaSyncTime = (int64_t)time(nullptr);
             writeMetaCheckTime(metaCheckPath, lastMetaSyncTime);
             metaSync.request(metaCachePath, apps);
+        }
+        lastInput = SDL_GetTicks();
+    } else if (row == 29) {
+#ifdef __vita__
+        // Без плагинов запускать Horizon некому: вызов вернет ошибку.
+        if (!settings.startAtBoot && horizonHomePoll() < 0) {
+            announce(tr("The Horizon Return plugin is required"));
+            return;
+        }
+#endif
+        const Settings previous = settings;
+        settings.startAtBoot = !settings.startAtBoot;
+        if (!applyStartAtBoot() || !saveSettings(settingsPath, settings)) {
+            settings = previous;
+            applyStartAtBoot();
+            announce("Could not save settings");
         }
         lastInput = SDL_GetTicks();
     } else if (row == 12) {

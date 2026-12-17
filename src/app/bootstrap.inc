@@ -12,7 +12,7 @@ bool shot = false, listOnly = false, classifyOnly = false, listDetails = false,
      testHistory = false, testRate = false, transferPreview = false, testSettings = false,
      testLanguage = false;
 std::string menuBackdrop, menuGame;
-int menuItem = 0;
+int menuItem = 0, previewSettingsPage = 0;
 bool menuDownload = false;
 std::string shotPath, library, categoriesOverride, historyOverride, settingsOverride;
 int maxFrames = 0;
@@ -78,6 +78,8 @@ for (int i = 1; i < argc; i++) {
         menuDownload = true;
     else if (a == "--transfer-preview")
         transferPreview = true;
+    else if (a == "--settings-page" && i + 1 < argc)
+        previewSettingsPage = std::max(0, std::atoi(argv[++i]));
     else if (a == "--test-settings")
         testSettings = true;
     else if (a == "--test-language")

@@ -71,6 +71,8 @@ static std::string tr(const std::string &value) {
         {"Never", "Никогда"},
         {"Restart Horizon", "Перезапустить Horizon"},
         {"Exit to LiveArea", "Выйти в LiveArea"},
+        {"Start with the console", "Запуск при включении"},
+        {"The Horizon Return plugin is required", "Нужен плагин Horizon Return"},
         {"Closing Horizon...", "Закрываю Horizon..."},
         {"About Horizon", "О Horizon"},
         {"Horizon version", "Версия Horizon"},
