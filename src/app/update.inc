@@ -515,7 +515,7 @@ if (pad) {
     stickY = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
 }
 #endif
-int context = settingsOpen || categoryPicker || configureOpen || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
+int context = settingsOpen || categoryPicker || configureOpen || uninstallConfirm || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
                   ? 0
                   : (storeOpen ? 2 : 1);
 int direction = 0;
@@ -709,6 +709,19 @@ if (updates.busy())
     redraw = true;
 std::vector<std::pair<std::string, bool>> updateResults;
 // После успешной установки переносим иконку в кеш установленного приложения, очищаем временные файлы и обновляем сведения библиотеки.
+{
+    std::string removedId;
+    bool removed = false;
+    if (uninstaller.take(removedId, removed)) {
+        if (removed) {
+            updates.forget(removedId);
+            if (libAsync)
+                libLoader.request(library, effectiveCachePath, true);
+        }
+        announce(removed ? "Application deleted" : "Could not delete application");
+        redraw = true;
+    }
+}
 if (updates.takeCompleted(updateResults)) {
     bool activityUpdated = false;
     for (const auto &result : updateResults) {

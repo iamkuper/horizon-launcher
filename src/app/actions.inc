@@ -32,6 +32,10 @@ auto launch = [&]() {
         announce(tr("Wait for update to finish"));
         return;
     }
+    if (uninstaller.running() && apps[visible[selected]].id != storeId) {
+        announce("Wait for deletion to finish");
+        return;
+    }
     int index = visible[selected];
     const App &a = apps[index];
     if (a.id == storeId) {
@@ -193,7 +197,8 @@ auto moveStoreSelection = [&](int dx, int dy) {
 
 bool categoryPicker = false, settingsOpen = false, aboutOpen = false;
 bool configureOpen = false, renameOpen = false, renameReplace = false, renameImeSeen = false;
-int configureChoice = 0;
+int configureChoice = 0, configureCount = 2;
+bool uninstallConfirm = false;
 Uint32 renameStarted = 0;
 std::string configureId, renameDraft;
 std::shared_ptr<AppSizeJob> configureSize;
@@ -228,6 +233,7 @@ auto openConfigure = [&]() {
     const App &app = apps[visible[selected]];
     configureId = app.id;
     configureChoice = 0;
+    configureCount = canUninstall(app) ? 3 : 2;
     configureSize = startAppSize(app);
     configureOpen = true;
 };
@@ -246,10 +252,31 @@ auto closeRename = [&](bool save) {
     else
         announce("Could not save name");
 };
+auto confirmUninstall = [&]() {
+    uninstallConfirm = false;
+    auto it = std::find_if(apps.begin(), apps.end(),
+                           [&](const App &app) { return app.id == configureId; });
+    if (it == apps.end())
+        return;
+    if (updates.isQueued(it->id) || updates.isQueued(UpdateService::storeJobId(it->id))) {
+        announce("Wait for update to finish");
+        return;
+    }
+#ifdef __vita__
+    announce(uninstaller.running()      ? "Wait for deletion to finish"
+             : uninstaller.start(*it) ? "Deleting..."
+                                        : "Could not delete application");
+#else
+    announce("Deletion is available on Vita");
+#endif
+};
 auto configureAction = [&]() {
     if (configureChoice == 0) {
         configureOpen = false;
         openCategory();
+    } else if (configureChoice == 2) {
+        configureOpen = false;
+        uninstallConfirm = true;
     } else {
         configureOpen = false;
         renameOpen = true;
@@ -335,7 +362,7 @@ int prevSyncFrame = -1;
 // Останавливаем приложение штатно, чтобы потоки закрыли файлы до удаления данных.
 auto confirmFullReset = [&]() {
     ftp.sample();
-    if (ftp.uploading || updates.busy()) {
+    if (ftp.uploading || updates.busy() || uninstaller.running()) {
         fullResetConfirm = false;
         announce("Wait for background transfers");
         return;
@@ -527,6 +554,10 @@ auto changeSetting = [&](int direction) {
         ftp.sample();
         if (ftp.uploading) {
             announce("Wait for FTP transfer");
+            return;
+        }
+        if (uninstaller.running()) {
+            announce("Wait for deletion to finish");
             return;
         }
 #ifdef __vita__

@@ -7,6 +7,7 @@ ftp.stop();
 storeCatalogSync.close();
 storeIconLoader.close();
 selfUpdateCheck.close();
+uninstaller.finish();
 updates.close();
 metaSync.close();
 coverLoader.close();

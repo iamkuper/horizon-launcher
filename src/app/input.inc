@@ -530,6 +530,27 @@ auto handleLibraryEvent = [&](const SDL_Event &e, bool &redraw) {
     }
 };
 
+// Подтверждаем треугольником: второе нажатие X после выбора пункта не должно удалять приложение.
+auto handleUninstallEvent = [&](const SDL_Event &e) {
+    if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+        if (e.key.keysym.sym == SDLK_y)
+            confirmUninstall();
+        else if (e.key.keysym.sym == SDLK_ESCAPE)
+            uninstallConfirm = false;
+    } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
+        if (e.cbutton.button == SDL_CONTROLLER_BUTTON_Y)
+            confirmUninstall();
+        else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_B)
+            uninstallConfirm = false;
+    } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT &&
+               e.button.y >= 310 && e.button.y <= 365) {
+        if (e.button.x >= 270 && e.button.x < 480)
+            confirmUninstall();
+        else if (e.button.x >= 480 && e.button.x <= 690)
+            uninstallConfirm = false;
+    }
+};
+
 auto handleConfigureEvent = [&](const SDL_Event &e) {
     if (renameOpen) {
         if (e.type == SDL_TEXTINPUT) {
@@ -557,20 +578,25 @@ auto handleConfigureEvent = [&](const SDL_Event &e) {
         auto key = e.key.keysym.sym;
         if (key == SDLK_ESCAPE)
             configureOpen = false;
-        else if (key == SDLK_UP || key == SDLK_DOWN)
-            configureChoice = 1 - configureChoice;
+        else if (key == SDLK_UP)
+            configureChoice = (configureChoice + configureCount - 1) % configureCount;
+        else if (key == SDLK_DOWN)
+            configureChoice = (configureChoice + 1) % configureCount;
         else if (key == SDLK_RETURN || key == SDLK_SPACE)
             configureAction();
     } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
         auto button = e.cbutton.button;
         if (button == SDL_CONTROLLER_BUTTON_B)
             configureOpen = false;
-        else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP || button == SDL_CONTROLLER_BUTTON_DPAD_DOWN)
-            configureChoice = 1 - configureChoice;
+        else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP)
+            configureChoice = (configureChoice + configureCount - 1) % configureCount;
+        else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN)
+            configureChoice = (configureChoice + 1) % configureCount;
         else if (button == SDL_CONTROLLER_BUTTON_A)
             configureAction();
     } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT &&
-               e.button.x >= 290 && e.button.x < 670 && e.button.y >= 175 && e.button.y < 265) {
+               e.button.x >= 290 && e.button.x < 670 && e.button.y >= 175 &&
+               e.button.y < 175 + configureCount * 45) {
         configureChoice = (e.button.y - 175) / 45;
         configureAction();
     }
@@ -633,7 +659,9 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
     redraw = true;
     if (physicalInput)
         lastInput = SDL_GetTicks();
-    if (configureOpen || renameOpen)
+    if (uninstallConfirm)
+        handleUninstallEvent(e);
+    else if (configureOpen || renameOpen)
         handleConfigureEvent(e);
     else if (settingsOpen)
         handleSettingsEvent(e, redraw);

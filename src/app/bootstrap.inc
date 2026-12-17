@@ -531,6 +531,7 @@ if (pausedCardsAdded) {
 bool pausedDownloadsRestored = false;
 SelfRelease selfRelease = readSelfRelease(selfReleasePath);
 SelfUpdateCheck selfUpdateCheck;
+Uninstaller uninstaller;
 Uint32 nextSelfCheckAt = 0;
 bool selfPackageReady = selfUpdateAvailable(selfRelease) &&
                         UpdateService::fileSize(UpdateService::selfPackagePath(selfRelease.version)) > 0;

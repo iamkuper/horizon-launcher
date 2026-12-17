@@ -675,11 +675,14 @@ if (oledOff) {
             rect(0, 0, screenWidth, screenHeight, {0, 0, 0, 170});
             roundRect(270, 112, 420, 310, 10, {15, 25, 34, 248});
             text(290, 128, tr("Configure"), 20);
-            for (int i = 0; i < 2; ++i) {
+            for (int i = 0; i < configureCount; ++i) {
                 int y = 175 + i * 45;
                 if (configureChoice == i)
                     roundRect(290, y, 380, 40, 6, {0, 0, 0, 130});
-                text(305, y + 8, tr(i == 0 ? "Change category" : "Rename"), 17);
+                text(305, y + 8, tr(i == 0   ? "Change category"
+                                    : i == 1 ? "Rename"
+                                             : "Delete application"),
+                     17);
             }
             std::string sizeLabel = configureSize && configureSize->done.load()
                                         ? formatStoreSize(configureSize->bytes) : "...";
@@ -751,6 +754,23 @@ if (oledOff) {
                 prompt(4, backX, "Back");
             }
         }
+    }
+
+    if (uninstallConfirm) {
+        auto target = std::find_if(apps.begin(), apps.end(),
+                                   [&](const App &app) { return app.id == configureId; });
+        rect(0, 0, screenWidth, screenHeight, {0, 0, 0, 170});
+        roundRect(245, 165, 470, 210, 14, {18, 29, 40, 255});
+        text(270, 186, russianUi ? "Удалить приложение?" : "Delete application?", 23,
+             {245, 249, 252, 255}, true);
+        text(270, 228, target == apps.end() ? "" : fitTextToWidth(displayAppTitle(*target), 16, 420),
+             16, {220, 231, 240, 235});
+        text(270, 258, russianUi ? "Отменить нельзя. Сохранения могут удалиться."
+                                 : "Cannot be undone. Saves may be deleted.", 15, {190, 207, 220, 220});
+        buttonIcon(1, 300, 326, 18);
+        text(325, 326, russianUi ? "Удалить" : "Delete", 16, {245, 249, 252, 255});
+        buttonIcon(4, 480, 326, 18);
+        text(505, 326, russianUi ? "Отмена" : "Cancel", 16, {245, 249, 252, 255});
     }
 
     if (fullResetConfirm) {

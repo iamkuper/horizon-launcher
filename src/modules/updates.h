@@ -773,23 +773,12 @@ struct UpdateService {
         return testDownload ? testDownload(job, path, self) : 0;
 #endif
     }
-    // Передает распакованный пакет системному установщику Vita и ожидает результат.
-    static bool install(const UpdateJob &job, const std::string &folder, UpdateService *self) {
-        PerformanceScope perfScope("update.install");
 #ifdef __vita__
-        setProgress(self, {job.id, job.title, 0, 0, 2, job.packageInstall});
-        auto values = sfo(folder + "/sce_sys/param.sfo");
-        if (values.empty())
-            values = sfo(folder + "/param.sfo");
-        auto tid = values.find("TITLE_ID");
-        if (tid == values.end())
-            return false;
-        std::string packageId = tid->second;
-        for (char &c : packageId)
-            if (c >= 'a' && c <= 'z')
-                c -= 32;
-        if (packageId != job.packageId || !makePackageHead(folder))
-            return false;
+    // Выполняет одну операцию системного установщика и ждет результата.
+    // Установка и удаление идут из разных потоков, поэтому пускаем их по очереди.
+    template <class Start> static bool runPromoter(Start start) {
+        static std::mutex promoterMutex;
+        std::lock_guard<std::mutex> lock(promoterMutex);
         uint32_t pafArgs[] = {0x400000, 0xEA60, 0x40000, 0, 0};
         uint32_t optStorage[0x100]{};
         optStorage[0] = 0;
@@ -810,7 +799,7 @@ struct UpdateService {
                                                     &unloadOpt);
             return false;
         }
-        int r = scePromoterUtilityPromotePkg(folder.c_str(), 0);
+        int r = start();
         bool done = false, success = false;
         if (r >= 0)
             for (int i = 0; i < 1800 && !done; i++) {
@@ -829,6 +818,26 @@ struct UpdateService {
         sceSysmoduleUnloadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL);
         sceSysmoduleUnloadModuleInternalWithArg(SCE_SYSMODULE_INTERNAL_PAF, 0, nullptr, &unloadOpt);
         return done && success;
+    }
+#endif
+    // Передает распакованный пакет системному установщику Vita и ожидает результат.
+    static bool install(const UpdateJob &job, const std::string &folder, UpdateService *self) {
+        PerformanceScope perfScope("update.install");
+#ifdef __vita__
+        setProgress(self, {job.id, job.title, 0, 0, 2, job.packageInstall});
+        auto values = sfo(folder + "/sce_sys/param.sfo");
+        if (values.empty())
+            values = sfo(folder + "/param.sfo");
+        auto tid = values.find("TITLE_ID");
+        if (tid == values.end())
+            return false;
+        std::string packageId = tid->second;
+        for (char &c : packageId)
+            if (c >= 'a' && c <= 'z')
+                c -= 32;
+        if (packageId != job.packageId || !makePackageHead(folder))
+            return false;
+        return runPromoter([&] { return scePromoterUtilityPromotePkg(folder.c_str(), 0); });
 #else
         (void)self;
         return testInstall && testInstall(job, folder);
@@ -1207,6 +1216,21 @@ struct UpdateService {
         }
         SDL_UnlockMutex(mutex);
         return false;
+    }
+    // Убирает остатки загрузок удаленного приложения.
+    void forget(const std::string &id) {
+        if (!mutex)
+            return;
+        SDL_LockMutex(mutex);
+        manuallyPaused.erase(std::remove_if(manuallyPaused.begin(), manuallyPaused.end(),
+                                            [&](const UpdateJob &job) { return job.id == id; }),
+                             manuallyPaused.end());
+        SDL_UnlockMutex(mutex);
+        removePausedState(id);
+        if (isIncomplete(id))
+            removeInstalledArchive(root() + "/" + storeJobId(id) + ".data.zip");
+        clearIncomplete(id);
+        removeStaleUpdates(id, {});
     }
     bool resumeDownload(const std::string &id) {
         if (!mutex)

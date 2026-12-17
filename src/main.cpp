@@ -91,6 +91,7 @@ extern "C" {
 #include "modules/metadata.h"
 #include "modules/updates.h"
 #include "modules/selfUpdate.h"
+#include "modules/uninstall.h"
 #include "modules/library.h"
 #include "modules/textRendering.h"
 #include "modules/deviceStatus.h"

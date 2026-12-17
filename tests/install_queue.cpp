@@ -337,6 +337,30 @@ static void testSelfUpdate() {
     s.close();
 }
 
+static void testUninstallRules() {
+    reset();
+    App a = app("GAME00001", "1.1");
+    a.imageRoot = "ux0:app/GAME00001/sce_sys/";
+    CHECK(canUninstall(a));
+    for (const char *id : {"NPXS10000", "VLCH00001", "HZNSTR001", "bad"}) {
+        App other = a;
+        other.id = id;
+        CHECK(!canUninstall(other));
+    }
+    App package = a;
+    package.isVpk = true;
+    CHECK(!canUninstall(package));
+    // Остатки удаленного приложения не затрагивают чужие загрузки.
+    UpdateService s;
+    CHECK(s.start());
+    App b = app("GAME00002", "1.1");
+    CHECK(s.enqueue(a, false) && s.enqueue(b, false));
+    CHECK(waitFor([&] { return s.hasDownloadedUpdate(a) && s.hasDownloadedUpdate(b) && !s.busy(); }));
+    s.forget(a.id);
+    CHECK(!s.hasDownloadedUpdate(a) && s.hasDownloadedUpdate(b));
+    s.close();
+}
+
 int main() {
     UpdateService::testDownload = fakeDownload;
     UpdateService::testInstall = fakeInstall;
@@ -350,6 +374,7 @@ int main() {
     testMetadataKeepsCoverIndices();
     testSpaceEstimate();
     testQueueReservesSpace();
+    testUninstallRules();
     testSelfUpdate();
     std::printf("%s\n", failures ? "install queue: FAIL" : "install queue: PASS");
     return failures ? 1 : 0;
