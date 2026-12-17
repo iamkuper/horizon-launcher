@@ -1,5 +1,77 @@
 // Обработчики ввода разделены по экрану. Диспетчер сохраняет приоритет модальных окон.
+auto handleAppListEvent = [&](const SDL_Event &e) {
+    if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+        auto key = e.key.keysym.sym;
+        if (key == SDLK_ESCAPE)
+            closeAppList();
+        else if (key == SDLK_UP || key == SDLK_DOWN) {
+            const int direction = key == SDLK_UP ? -1 : 1;
+            appListRepeat.press(direction, SDL_GetTicks());
+            moveAppList(direction);
+        } else if (key == SDLK_x)
+            askAppListDelete();
+    } else if (e.type == SDL_KEYUP) {
+        if (e.key.keysym.sym == SDLK_UP || e.key.keysym.sym == SDLK_DOWN)
+            appListRepeat.release(e.key.keysym.sym == SDLK_UP ? -1 : 1);
+    } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
+        auto button = e.cbutton.button;
+        if (button == SDL_CONTROLLER_BUTTON_B || button == SDL_CONTROLLER_BUTTON_START)
+            closeAppList();
+        else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP || button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
+            const int direction = button == SDL_CONTROLLER_BUTTON_DPAD_UP ? -1 : 1;
+            appListRepeat.press(direction, SDL_GetTicks());
+            moveAppList(direction);
+        } else if (button == SDL_CONTROLLER_BUTTON_X)
+            askAppListDelete();
+    } else if (e.type == SDL_CONTROLLERBUTTONUP) {
+        if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_UP ||
+            e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN)
+            appListRepeat.release(e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_UP ? -1 : 1);
+    } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
+        appListDragY = e.button.y;
+        appListDragFirst = appListFirst;
+        appListDragged = false;
+    } else if (e.type == SDL_MOUSEMOTION && appListDragY >= 0) {
+        const int moved = appListDragY - e.motion.y;
+        if (std::abs(moved) > 14)
+            appListDragged = true;
+        if (appListDragged) {
+            appListKeepChoice = true;
+            appListFirst = appListDragFirst + moved / appListStep;
+            clampAppList(false);
+        }
+    } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
+        const bool tap = appListDragY >= 0 && !appListDragged;
+        appListDragY = -1;
+        if (!tap)
+            return;
+        const int x = e.button.x, y = e.button.y;
+        if (y >= 494) {
+            int backX = 50;
+            if (appListCanDelete()) {
+                const int end = 50 + 25 + textWidth("Delete application", 15);
+                if (x >= 50 && x < end) {
+                    askAppListDelete();
+                    return;
+                }
+                backX = end + 34;
+            }
+            if (x >= backX && x < backX + 25 + textWidth("Back", 15))
+                closeAppList();
+        } else if (y >= appListTop && y < appListTop + appListRows * appListStep) {
+            const int row = appListFirst + (y - appListTop) / appListStep;
+            if (row < (int)appList.size()) {
+                appListKeepChoice = true;
+                appListChoice = row;
+            }
+        }
+    }
+};
 auto handleSettingsEvent = [&](const SDL_Event &e, bool &redraw) {
+    if (appListOpen) {
+        handleAppListEvent(e);
+        return;
+    }
     if (fullResetConfirm) {
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
             if (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_SPACE)
@@ -104,7 +176,7 @@ auto handleSettingsEvent = [&](const SDL_Event &e, bool &redraw) {
                 settingsChoice = item;
                 int row = selectedSetting();
                 if (row == 12 || row == 13 || row == 14 || row == 19 || row == 20 || row == 21 || row == 22 ||
-                    row == 23 || row == 25)
+                    row == 23 || row == 25 || row == 26)
                     changeSetting(1);
             }
         }

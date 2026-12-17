@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <ctime>
 #include "font_metrics.h"
 #define STB_IMAGE_IMPLEMENTATION
@@ -92,6 +93,7 @@ extern "C" {
 #include "modules/updates.h"
 #include "modules/selfUpdate.h"
 #include "modules/uninstall.h"
+#include "modules/appList.h"
 #include "modules/library.h"
 #include "modules/textRendering.h"
 #include "modules/deviceStatus.h"

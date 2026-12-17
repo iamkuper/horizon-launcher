@@ -454,6 +454,111 @@ auto downloadsMove = [&](int direction) {
     downloadsChoice = std::max(0, std::min((int)tasks.size() - 1, downloadsChoice + direction));
     downloadsSelected = tasks[downloadsChoice].id;
 };
+// Экран «Все приложения» внутри настроек.
+bool appListOpen = false, appListSorted = false, appListKeepChoice = false;
+std::vector<AppListRow> appList;
+int appListChoice = 0, appListFirst = 0;
+int appListDragY = -1, appListDragFirst = 0;
+bool appListDragged = false;
+DirectionRepeat appListRepeat;
+constexpr int appListTop = 130, appListStep = 60, appListRows = 6;
+auto appListActive = [&]() {
+    return appListOpen && settingsOpen && !downloadsOpen && !uninstallConfirm && cancelConfirmId.empty();
+};
+auto findApp = [&](const std::string &id) -> const App * {
+    auto it = std::find_if(apps.begin(), apps.end(), [&](const App &a) { return a.id == id; });
+    return it == apps.end() ? nullptr : &*it;
+};
+auto clampAppList = [&](bool followChoice) {
+    const int count = (int)appList.size();
+    appListChoice = std::max(0, std::min(appListChoice, count - 1));
+    if (followChoice)
+        appListFirst = std::max(appListChoice - appListRows + 1, std::min(appListFirst, appListChoice));
+    appListFirst = std::max(0, std::min(appListFirst, count - appListRows));
+    if (!followChoice)
+        appListChoice = std::max(appListFirst, std::min(appListChoice, appListFirst + appListRows - 1));
+};
+auto moveAppList = [&](int direction) {
+    appListKeepChoice = true;
+    appListChoice += direction;
+    clampAppList(true);
+};
+// Забирает посчитанные размеры. Когда известны все, один раз ставит самые большие вверх.
+auto updateAppList = [&]() {
+    bool all = true;
+    for (AppListRow &row : appList) {
+        row.measured = appSizes.get(row.id, row.bytes);
+        all = all && row.measured;
+    }
+    if (!all || appListSorted || appList.empty())
+        return;
+    appListSorted = true;
+    const std::string chosen = appList[appListChoice].id;
+    std::stable_sort(appList.begin(), appList.end(),
+                     [](const AppListRow &a, const AppListRow &b) { return a.bytes > b.bytes; });
+    // Если список еще не листали, показываем начало.
+    if (appListKeepChoice)
+        for (size_t i = 0; i < appList.size(); ++i)
+            if (appList[i].id == chosen)
+                appListChoice = (int)i;
+    clampAppList(true);
+};
+auto buildAppList = [&]() {
+    const std::string chosen = appList.empty() ? "" : appList[appListChoice].id;
+    appListKeepChoice = !chosen.empty();
+    appList.clear();
+    std::deque<AppSizeLoader::Job> jobs;
+    std::vector<std::pair<std::string, const App *>> sorted;
+    for (const App &app : apps)
+        if (!app.isVpk && app.id != storeId && !isSystemApplication(app))
+            sorted.push_back({foldTitle(displayAppTitle(app)), &app});
+    std::sort(sorted.begin(), sorted.end(),
+              [](const auto &a, const auto &b) { return a.first < b.first; });
+    for (const auto &entry : sorted) {
+        const App &app = *entry.second;
+        AppListRow row;
+        row.id = app.id;
+        row.title = displayAppTitle(app);
+        row.date = formatStoreDate(appInstallDate(app), russianUi);
+        if (app.id == chosen)
+            appListChoice = (int)appList.size();
+        appList.push_back(std::move(row));
+        jobs.push_back({app.id, appDataPaths(app)});
+    }
+    appListSorted = false;
+    clampAppList(true);
+    appSizes.request(std::move(jobs));
+    updateAppList();
+};
+auto openAppList = [&]() {
+    appList.clear();
+    appListChoice = appListFirst = 0;
+    appListDragY = -1;
+    appListRepeat.direction = 0;
+    storageInfo = readStorageInfo();
+    appListOpen = true;
+    buildAppList();
+};
+auto closeAppList = [&]() {
+    appListOpen = false;
+    appSizes.cancel();
+};
+auto appListCanDelete = [&]() {
+    if (appList.empty())
+        return false;
+    const App *app = findApp(appList[appListChoice].id);
+    return app && canUninstall(*app);
+};
+auto askAppListDelete = [&]() {
+    if (!appListCanDelete())
+        return;
+    if (uninstaller.running()) {
+        announce("Wait for deletion to finish");
+        return;
+    }
+    configureId = appList[appListChoice].id;
+    uninstallConfirm = true;
+};
 int settingsPage = 0, settingsGroupChoice = 0;
 auto selectedSetting = [&]() {
     if (settingsPage == 0)
@@ -515,6 +620,7 @@ auto confirmUninstall = [&]() {
         announce("Wait for update to finish");
         return;
     }
+    appSizes.forget(configureId);
 #ifdef __vita__
     announce(uninstaller.running()      ? "Wait for deletion to finish"
              : uninstaller.start(*it) ? "Deleting..."
@@ -799,6 +905,8 @@ auto changeSetting = [&](int direction) {
             storageInfo = readStorageInfo();
             announce("Library refreshed");
         }
+    } else if (row == 26) {
+        openAppList();
     } else if (row == 19) {
 #ifdef __vita__
         announce("Cover cache cleanup is available on Mac");

@@ -43,6 +43,7 @@ static std::string tr(const std::string &value) {
         {"Hide system applications", "Скрывать системные приложения"},
         {"FTP idle timeout", "Отключать FTP через"},
         {"Frame rate limit", "Ограничение частоты кадров"},
+        {"All applications", "Все приложения"},
         {"Storage space", "Место на карте памяти"},
         {"FTP inactive", "FTP не активен"},
         {"Hide empty categories", "Скрывать пустые категории"},

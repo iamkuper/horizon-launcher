@@ -577,6 +577,7 @@ bool pausedDownloadsRestored = false;
 SelfRelease selfRelease = readSelfRelease(selfReleasePath);
 SelfUpdateCheck selfUpdateCheck;
 Uninstaller uninstaller;
+AppSizeLoader appSizes;
 TrophyLoader trophyLoader;
 trophyLoader.start();
 Uint32 nextSelfCheckAt = 0;

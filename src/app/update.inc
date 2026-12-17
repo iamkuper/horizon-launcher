@@ -151,7 +151,7 @@ if (localStoreReady || storeCatalogSync.take(refreshedStore)) {
 }
 std::vector<StoreIconLoader::Ready> readyStoreCards;
 const bool storeImagesReady = storeIconLoader.takeReady(readyStoreCards);
-if (!downloadsOpen && !taskIcons.empty())
+if (!downloadsOpen && !appListOpen && !taskIcons.empty())
     clearTaskIcons();
 for (const auto &ready : readyStoreCards)
     for (auto &entry : taskIcons)
@@ -476,6 +476,8 @@ if (libAsync) {
             if (firstUiPresentLogged)
                 queueVisibleCovers();
             storageInfo = readStorageInfo();
+            if (appListOpen)
+                buildAppList();
             redraw = true;
         }
         pendingCacheCleanup = true;
@@ -569,16 +571,16 @@ if (pad) {
     stickY = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
 }
 #endif
-int context = downloadsOpen || settingsOpen || categoryPicker || configureOpen || uninstallConfirm || !cancelConfirmId.empty() || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
+int context = appListActive() ? 3 : downloadsOpen || settingsOpen || categoryPicker || configureOpen || uninstallConfirm || !cancelConfirmId.empty() || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
                   ? 0
                   : (storeOpen ? 2 : 1);
 int direction = 0;
 if (context) {
     int threshold = stickDirection && context == stickContext ? 12000 : 18000;
-    if (std::abs(stickX) >= threshold &&
+    if (context != 3 && std::abs(stickX) >= threshold &&
         (context == 1 || std::abs(stickX) >= std::abs(stickY)))
         direction = stickX < 0 ? 1 : 2;
-    else if (context == 2 && std::abs(stickY) >= threshold)
+    else if (context >= 2 && std::abs(stickY) >= threshold)
         direction = stickY < 0 ? 3 : 4;
 }
 if (direction != stickDirection || context != stickContext) {
@@ -590,6 +592,8 @@ if (direction != stickDirection || context != stickContext) {
         if (context == 2)
             moveStoreSelection(direction == 1 ? -1 : direction == 2 ? 1 : 0,
                                direction == 3 ? -1 : direction == 4 ? 1 : 0);
+        else if (context == 3)
+            moveAppList(direction == 3 ? -1 : 1);
         else if (!visible.empty())
             selected = std::max(0, std::min((int)visible.size() - 1,
                                            selected + (direction == 1 ? -1 : 1)));
@@ -610,6 +614,8 @@ if (stickDirection) {
         if (context == 2)
             moveStoreSelection(direction == 1 ? -1 : direction == 2 ? 1 : 0,
                                direction == 3 ? -1 : direction == 4 ? 1 : 0);
+        else if (context == 3)
+            moveAppList(direction == 3 ? -1 : 1);
         else if (!visible.empty())
             selected = std::max(0, std::min((int)visible.size() - 1,
                                            selected + (direction == 1 ? -1 : 1)));
@@ -640,6 +646,16 @@ if (storeOpen) {
     if (movement && !visible.empty())
         selected = std::max(0, std::min((int)visible.size() - 1, selected + movement));
 }
+if (appListActive()) {
+    if (const int movement = appListRepeat.poll(repeatNow)) {
+        moveAppList(movement);
+        lastInput = repeatNow;
+        redraw = true;
+    }
+} else
+    appListRepeat.direction = 0;
+if (appListOpen)
+    updateAppList();
 // Отмена убирает карточки, поэтому забираем ее до определения выбранной карточки и расчета позиций:
 // по ним рисуется этот же кадр.
 bool deletionFinished = false;
@@ -652,6 +668,11 @@ bool deletionFinished = false;
             storeVersions.forget(removedId);
             // Иначе заново установленная игра не появилась бы в библиотеке.
             setHidden(removedId, false);
+            appList.erase(std::remove_if(appList.begin(), appList.end(),
+                                         [&](const AppListRow &row) { return row.id == removedId; }),
+                          appList.end());
+            clampAppList(true);
+            storageInfo = readStorageInfo();
             if (libAsync)
                 libLoader.request(library, effectiveCachePath, true);
         }

@@ -21,6 +21,22 @@ if (oledOff) {
     }
     // Анимация магазина перемещает логотип к центру и плавно проявляет градиентный фон.
     footerRight = 260;
+    // Иконка строки списка. Пока картинки нет, рисуем первую букву названия.
+    auto rowIcon = [&](const SDL_Rect &iconBox, const std::string &id, const std::string &title) {
+        if (SDL_Texture *icon = taskIcon(id)) {
+            SDL_RenderCopy(renderer, icon, nullptr, &iconBox);
+            return;
+        }
+        const SDL_Color tint = color(hashstr(id));
+        roundRect(iconBox.x, iconBox.y, iconBox.w, iconBox.h, 4,
+                  {(Uint8)(tint.r / 2), (Uint8)(tint.g / 2), (Uint8)(tint.b / 2), 255});
+        const char *end = title.c_str();
+        if (*end)
+            nextChar(end);
+        const std::string letter(title.c_str(), end - title.c_str());
+        text(iconBox.x + (iconBox.w - textWidth(letter, 20)) / 2, iconBox.y + 9, letter, 20,
+             {235, 242, 247, 220});
+    };
     if (downloadsOpen) {
         text(50, 26, russianUi ? "Загрузки" : "Downloads", 22, {245, 249, 252, 255}, true);
         drawStatus(deviceStatus, !screenDimmed && settings.values[10]);
@@ -52,19 +68,8 @@ if (oledOff) {
                 SDL_SetTextureAlphaMod(fontTex, 235);
                 SDL_RenderCopy(renderer, fontTex, &src, &dst);
                 text(barX, y + 35, fitTextToWidth(task.path, 11, barW - 50), 11, {205, 220, 230, 170});
-            } else if (SDL_Texture *icon = taskIcon(task.id)) {
-                SDL_RenderCopy(renderer, icon, nullptr, &iconBox);
-            } else {
-                const SDL_Color tint = color(hashstr(task.id));
-                roundRect(iconBox.x, iconBox.y, iconBox.w, iconBox.h, 4,
-                          {(Uint8)(tint.r / 2), (Uint8)(tint.g / 2), (Uint8)(tint.b / 2), 255});
-                const char *end = title.c_str();
-                if (*end)
-                    nextChar(end);
-                const std::string letter(title.c_str(), end - title.c_str());
-                text(iconBox.x + (iconBox.w - textWidth(letter, 20)) / 2, iconBox.y + 9, letter, 20,
-                     {235, 242, 247, 220});
-            }
+            } else
+                rowIcon(iconBox, task.id, title);
             text(barX, y + 11, fitTextToWidth(title, 18, barW - 50 - textWidth(state, 15)), 18);
             text(896 - textWidth(state, 15), y + 13, state, 15, {205, 224, 240, 230});
             if (loading || task.state == DownloadTask::installing ||
@@ -492,6 +497,8 @@ if (oledOff) {
         const char *settingsTitle = "Settings";
         if (settingsPage > 0)
             settingsTitle = settingsGroups[settingsPage - 1].name;
+        if (appListOpen)
+            settingsTitle = "All applications";
         text(50, 26, tr(settingsTitle), 22, {245, 249, 252, 255}, true);
         drawStatus(deviceStatus, !screenDimmed && settings.values[10]);
     } else {
@@ -800,7 +807,51 @@ if (oledOff) {
     }
 
     if (settingsOpen && !downloadsOpen) {
-        if (aboutOpen) {
+        if (appListOpen) {
+            uint64_t total = 0;
+            bool measured = true;
+            for (const AppListRow &row : appList) {
+                total += row.bytes;
+                measured = measured && row.measured;
+            }
+            std::string summary = (russianUi ? "Приложений: " : "Applications: ") +
+                                  std::to_string(appList.size()) +
+                                  (russianUi ? " · Занимают: " : " · Used: ") +
+                                  (measured ? formatStoreSize(total) : "...");
+            if (storageInfo.valid)
+                summary += (russianUi ? " · Свободно: " : " · Free: ") +
+                           formatStoreSize(storageInfo.freeBytes);
+            text(50, 92, summary, 15, {205, 220, 230, 220});
+            const int last = std::min((int)appList.size(), appListFirst + appListRows);
+            for (int i = appListFirst; i < last; ++i) {
+                const AppListRow &row = appList[i];
+                const int y = appListTop + (i - appListFirst) * appListStep;
+                if (i == appListChoice)
+                    roundRect(50, y, 860, 56, 7, {0, 0, 0, 105});
+                rowIcon({60, y + 7, 42, 42}, row.id, row.title);
+                const std::string size = uninstaller.running() && uninstaller.id == row.id
+                                             ? tr("Deleting...")
+                                         : !row.measured ? "..."
+                                         : row.bytes     ? formatStoreSize(row.bytes)
+                                                         : "—";
+                text(116, y + 6, fitTextToWidth(row.title, 18, 730 - textWidth(size, 16)), 18);
+                text(116, y + 33, row.date.empty() ? "—" : row.date, 12, {205, 220, 230, 180});
+                text(896 - textWidth(size, 16), y + 16, size, 16, {205, 224, 240, 230});
+            }
+            // Полоса справа показывает место в длинном списке.
+            if ((int)appList.size() > appListRows) {
+                const int height = appListRows * appListStep - 4, count = (int)appList.size();
+                const int thumb = std::max(24, height * appListRows / count);
+                roundRect(916, appListTop + (height - thumb) * appListFirst / (count - appListRows), 4,
+                          thumb, 2, {205, 224, 240, 110});
+            }
+            int backX = 50;
+            if (appListCanDelete()) {
+                prompt(5, 50, "Delete application");
+                backX += 25 + textWidth("Delete application", 15) + 34;
+            }
+            prompt(4, backX, "Back");
+        } else if (aboutOpen) {
             text(50, 151, "Horizon", 34);
             wrappedText(
                 50, 216,

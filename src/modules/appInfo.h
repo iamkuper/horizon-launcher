@@ -7,8 +7,9 @@ static bool replaceWithBackup(const std::string &path, const std::string &tempor
 static int appCategory(const App &app);
 
 // Размер установленного приложения считаем вне потока интерфейса.
-static uint64_t measureAppPath(const std::string &path, int depth = 0) {
-    if (path.empty() || depth > 48)
+static uint64_t measureAppPath(const std::string &path, int depth = 0,
+                               const std::atomic<bool> *abort = nullptr) {
+    if (path.empty() || depth > 48 || (abort && abort->load()))
         return 0;
 #ifdef __vita__
     SceIoStat st{};
@@ -25,7 +26,7 @@ static uint64_t measureAppPath(const std::string &path, int depth = 0) {
     SceIoDirent entry{};
     while (sceIoDread(dir, &entry) > 0) {
         if (std::strcmp(entry.d_name, ".") && std::strcmp(entry.d_name, ".."))
-            total += measureAppPath(path + "/" + entry.d_name, depth + 1);
+            total += measureAppPath(path + "/" + entry.d_name, depth + 1, abort);
         std::memset(&entry, 0, sizeof(entry));
     }
     sceIoDclose(dir);
@@ -44,19 +45,41 @@ static uint64_t measureAppPath(const std::string &path, int depth = 0) {
     uint64_t total = 0;
     for (std::filesystem::directory_iterator it(path, error), end; !error && it != end;
          it.increment(error))
-        total += measureAppPath(it->path().string(), depth + 1);
+        total += measureAppPath(it->path().string(), depth + 1, abort);
     return total;
 #endif
 }
+// Папка установленного приложения или файл пакета.
+static std::string appRootPath(const App &app) {
+    std::string path = app.isVpk ? app.packagePath : app.imageRoot;
+    const std::string suffix = "/sce_sys/";
+    if (path.size() >= suffix.size() &&
+        path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0)
+        path.erase(path.size() - suffix.size());
+    else if (!path.empty() && path.back() == '/')
+        path.pop_back();
+    return path;
+}
+// Все, что занимает приложение: сама игра, обновление, дополнения и сохранения.
+static std::vector<std::string> appDataPaths(const App &app) {
+    std::vector<std::string> paths{appRootPath(app)};
+#ifdef __vita__
+    if (!app.isVpk && validId(app.id))
+        for (const char *directory : {"ux0:patch/", "ux0:addcont/", "ux0:user/00/savedata/"})
+            paths.push_back(directory + app.id);
+#endif
+    return paths;
+}
 struct AppSizeJob {
-    std::string path;
+    std::vector<std::string> paths;
     std::atomic<bool> done{false};
     uint64_t bytes = 0;
 };
 static int measureAppWorker(void *data) {
     std::unique_ptr<std::shared_ptr<AppSizeJob>> owner((std::shared_ptr<AppSizeJob> *)data);
     auto job = *owner;
-    job->bytes = measureAppPath(job->path);
+    for (const std::string &path : job->paths)
+        job->bytes += measureAppPath(path);
     job->done.store(true);
     SDL_Event event{};
     event.type = SDL_USEREVENT;
@@ -65,13 +88,7 @@ static int measureAppWorker(void *data) {
 }
 static std::shared_ptr<AppSizeJob> startAppSize(const App &app) {
     auto job = std::make_shared<AppSizeJob>();
-    job->path = app.isVpk ? app.packagePath : app.imageRoot;
-    const std::string suffix = "/sce_sys/";
-    if (job->path.size() >= suffix.size() &&
-        job->path.compare(job->path.size() - suffix.size(), suffix.size(), suffix) == 0)
-        job->path.erase(job->path.size() - suffix.size());
-    else if (!job->path.empty() && job->path.back() == '/')
-        job->path.pop_back();
+    job->paths = appDataPaths(app);
     auto *owner = new std::shared_ptr<AppSizeJob>(job);
     SDL_Thread *thread = SDL_CreateThread(measureAppWorker, "app-size", owner);
     if (thread)

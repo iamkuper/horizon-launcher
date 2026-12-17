@@ -54,7 +54,7 @@ static const char *settingNames[] = {"Start category",
                                      "About Horizon",
                                      "Version"};
 static const int settingCounts[] = {6, 4, 2, 2, 2, 5, 6, 6, 2, 2, 2, 2};
-static constexpr int localSettingCount = 26;
+static constexpr int localSettingCount = 27;
 static const char *localSettingNames[] = {"Hide system applications",
                                           "FTP idle timeout",
                                           "Frame rate limit",
@@ -65,7 +65,8 @@ static const char *localSettingNames[] = {"Hide system applications",
                                           "Automatically download updates",
                                           "Automatically install updates",
                                           "Storage space",
-                                          "Show hidden applications"};
+                                          "Show hidden applications",
+                                          "All applications"};
 struct SettingGroup {
     const char *name;
     const int *rows;
@@ -75,13 +76,13 @@ static const int settingsLibraryRows[] = {0, 1, 15, 25, 18, 12};
 static const int settingsAppearanceRows[] = {2, 3, 4, 11, 17};
 static const int settingsPowerRows[] = {5, 6, 7, 10};
 static const int settingsNetworkRows[] = {8, 16, 22, 23};
-static const int settingsStorageRows[] = {20};
+static const int settingsStorageRows[] = {26, 20};
 static const int settingsSystemRows[] = {13, 14, 21, 24};
 static const SettingGroup settingsGroups[] = {{"Library", settingsLibraryRows, 6},
                                               {"Screen & Interface", settingsAppearanceRows, 5},
                                               {"Power", settingsPowerRows, 4},
                                               {"Network", settingsNetworkRows, 4},
-                                              {"Storage & Data", settingsStorageRows, 1},
+                                              {"Storage & Data", settingsStorageRows, 2},
                                               {"System", settingsSystemRows, 4}};
 static constexpr int settingsGroupCount = sizeof(settingsGroups) / sizeof(settingsGroups[0]);
 

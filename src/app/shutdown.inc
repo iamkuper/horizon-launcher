@@ -8,6 +8,7 @@ storeCatalogSync.close();
 storeIconLoader.close();
 selfUpdateCheck.close();
 uninstaller.finish();
+appSizes.close();
 trophyLoader.close();
 updates.close();
 metaSync.close();
