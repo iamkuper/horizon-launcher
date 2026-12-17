@@ -5,9 +5,11 @@ auto pauseDownloadsForSystemUi = [&]() {
 #ifdef __vita__
     if (systemUiPausedDownloads)
         return;
-    if (updates.pauseForLaunch()) {
+    // Перед сном сеть может уже не отвечать, поэтому ждем недолго.
+    const bool paused = updates.pauseForLaunch(1500);
+    if (paused || !updates.installing()) {
         systemUiPausedDownloads = true;
-        startupLog.mark("power.system_ui.downloads.paused");
+        startupLog.mark("power.system_ui.downloads.paused", paused ? "" : "in_background");
     } else {
         // Установку нельзя прерывать. Не оставляем очередь на паузе после отказа.
         updates.resumeAfterLaunchFailure();
@@ -29,6 +31,7 @@ auto resumeDownloadsFromSystemUi = [&]() {
 // Освобождает частоты и сеть и просит систему открыть приложение.
 auto requestAppLaunch = [&](const std::string &id) {
     clocks.restore();
+    systemTimers.returnDim();
     // Блокировка главного потока могла остаться после остановки загрузки.
     if (powerSleepLock) {
         sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
@@ -45,6 +48,8 @@ auto requestAppLaunch = [&](const std::string &id) {
     char launchResult[48];
     std::snprintf(launchResult, sizeof launchResult, "result=%08X", (unsigned)result);
     traceAppTransition("launch.result", launchResult);
+    if (result < 0)
+        systemTimers.takeDim();
     return result;
 };
 #endif

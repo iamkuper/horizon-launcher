@@ -59,6 +59,9 @@ if (screenDimmed && lastPresentedDimmed && !shot && dimProgress >= 1.f && !idleB
 } else if (!screenDimmed) {
     dimRedrawPending = false;
 }
+// Перед самым сном кадры не выводим: экран уже гаснет. Нажатие отменяет подготовку.
+if (sleepSoon && !idleBlackFading)
+    redraw = false;
 // Если кадр не изменился, ждем ближайшего события или таймера. Это уменьшает нагрузку на CPU и GPU в простое.
 if (!redraw) {
     int waitMs = 3000;
@@ -101,7 +104,7 @@ if (!redraw) {
         limitWait(now + (33 - now % 33));
     if (!screenDimmed && dimDelay)
         limitWait(lastInput + dimDelay);
-    if (sleepDelay > 0 && !idleDisplayOff) {
+    if (sleepDelay > 0 && !idleDisplayOff && !sleepSoon) {
         Uint32 elapsed = std::min((Uint32)(now - lastInput), (Uint32)(now - sleepPowerChanged));
         limitWait(now + (elapsed >= sleepDelay ? 0 : sleepDelay - elapsed));
     }

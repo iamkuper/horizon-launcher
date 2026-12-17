@@ -344,9 +344,10 @@ if (powerEvents) {
         pauseDownloadsForSystemUi();
         // Закрываем сокеты до приостановки приложения, если уведомление
         // успело поступить в главный поток до системного сна.
+        // Потоки завершаются сами: ждать их здесь нельзя, сеть уже может спать.
         ftp.stop();
-        webTransfer.stop();
-        localName.stop();
+        webTransfer.stopping = true;
+        localName.stopping = true;
         if (powerSleepLock) {
             sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
             powerSleepLock = false;
@@ -354,6 +355,7 @@ if (powerEvents) {
     }
     if (powerEvents & (SCE_POWER_CB_SYSTEM_RESUME | SCE_POWER_CB_APP_RESUME)) {
         leavePowerSuspend("resume");
+        systemTimers.readSleep();
         clocks.restore();
         if (!storeKeyboardOpen && !renameOpen)
             resumeDownloadsFromSystemUi();
@@ -1053,6 +1055,7 @@ if (!ftp.finishedPackages.empty()) {
 #ifdef __vita__
     suspended = powerSuspended;
 #endif
+    suspended = suspended || sleepSoon;
     if (suspended)
         webTransfer.stopping = true;
     else
@@ -1161,6 +1164,7 @@ const Uint32 ftpUsedAt =
     ftpWokenAt && (Sint32)(ftpWokenAt - lastInput) > 0 ? ftpWokenAt : lastInput;
 bool ftpIdle = ftpIdleTimeout > 0 && (Sint32)(now - ftpUsedAt) >= (Sint32)ftpIdleTimeout && !ftp.uploading
                && !ftpClientConnected;
+ftpIdle = ftpIdle || sleepSoon;
 if (ftpEnabled()) {
     if (ftpIdle) {
         if (ftp.running) {
@@ -1281,8 +1285,23 @@ if (preventSystemSleep && !powerSleepLock) {
     powerSleepLock = false;
 }
 #endif
+#ifdef __vita__
+if (preventSystemSleep)
+    sleepBlockedAt = now;
+{
+    // Системный таймер идет от последнего нажатия или от конца фоновой работы.
+    const Uint32 idle = std::min((Uint32)(now - lastInput), (Uint32)(now - sleepBlockedAt));
+    const bool soon = systemTimers.sleepMs > sleepPrepareMs && !preventSystemSleep &&
+                      idle >= systemTimers.sleepMs - sleepPrepareMs;
+    if (soon != sleepSoon) {
+        sleepSoon = soon;
+        startupLog.mark(soon ? "power.sleep.prepare" : "power.sleep.prepare.cancelled");
+        redraw = redraw || !soon;
+    }
+}
+#endif
 Uint32 sleepDelay = deviceStatus.powerOnline ? 0 : sleepDelays[settings.values[7]];
-if (!textEntryActive && sleepDelay > 0 && !idleDisplayOff && (Uint32)(now - lastInput) >= sleepDelay &&
+if (!textEntryActive && !sleepSoon && sleepDelay > 0 && !idleDisplayOff && (Uint32)(now - lastInput) >= sleepDelay &&
     (Uint32)(now - sleepPowerChanged) >= sleepDelay) {
     // Черный кадр оставляет управление дисплеем системе Vita.
     idleDisplayOff = true;

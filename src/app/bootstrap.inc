@@ -887,6 +887,12 @@ StorageInfo storageInfo;
 bool storageInitialized = false;
 Uint32 nextStorageUpdate = SDL_GetTicks() + 15000;
 Uint32 nextPowerTick = 0;
+SystemPowerTimers systemTimers;
+systemTimers.readSleep();
+systemTimers.takeDim();
+// Незадолго до штатного сна Horizon сам закрывает сеть и перестает рисовать.
+bool sleepSoon = false;
+Uint32 sleepBlockedAt = SDL_GetTicks();
 bool storeSearchFocused = true, storeKeyboardOpen = false,
      storeKeyboardSeen = false, storeSearchReplaceOnInput = false;
 int storeIntroPhase = 0;

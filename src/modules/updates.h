@@ -1606,7 +1606,10 @@ struct UpdateService {
         return p.phase == 2 || p.phase == 5;
     }
     // Останавливает загрузку перед запуском игры. Установка должна завершиться до передачи управления.
-    bool pauseForLaunch() {
+    // Без limitMs ждет остановки загрузки сколько нужно. С ним возвращает false по истечении
+    // времени: пауза уже запрошена, загрузка остановится сама.
+    bool pauseForLaunch(Uint32 limitMs = 0) {
+        const Uint32 waitFrom = SDL_GetTicks();
         if (!mutex)
             return true;
         SDL_LockMutex(mutex);
@@ -1620,8 +1623,16 @@ struct UpdateService {
             SDL_CondBroadcast(cond);
         // Сигнал о закрытии файла приходит раньше, чем поток отпускает
         // блокировку питания. Ждем полного завершения его работы.
-        while (active && progress.phase != 2 && progress.phase != 5)
-            SDL_CondWait(cond, mutex);
+        while (active && progress.phase != 2 && progress.phase != 5) {
+            if (!limitMs) {
+                SDL_CondWait(cond, mutex);
+                continue;
+            }
+            const Uint32 passed = SDL_GetTicks() - waitFrom;
+            if (passed >= limitMs)
+                break;
+            SDL_CondWaitTimeout(cond, mutex, limitMs - passed);
+        }
         // Сохраняем всю очередь: после запуска игры процесс завершается.
         bool ok = persistQueue() && !pauseSaveFailed && !active && progress.phase != 2 &&
                   progress.phase != 5;

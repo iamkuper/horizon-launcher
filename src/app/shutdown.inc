@@ -4,6 +4,7 @@ startupLog.mark("process.shutdown.begin");
 traceAppTransition("process.shutdown.begin");
 appClosing.store(true);
 clocks.restore();
+systemTimers.returnDim();
 ftp.stop();
 webTransfer.stop();
 localName.stop();
