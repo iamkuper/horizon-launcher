@@ -93,7 +93,8 @@ static void addAppIncremental(std::vector<App> &result, std::unordered_set<std::
                               bool forceRescan, bool &cacheDirty) {
     if (!validId(id) || found.count(id))
         return;
-    if (id == selfTitleId) {
+    // Сам Horizon и Horizon Updater в библиотеке не показываем.
+    if (id == selfTitleId || id == updaterTitleId) {
         found.insert(id);
         auto own = sfo(root + "/" + id + (appmeta ? "/param.sfo" : "/sce_sys/param.sfo"));
         installedVersions[id] = own["APP_VER"];
@@ -208,7 +209,7 @@ static void scanVpkRoot(const std::string &root, std::vector<App> &result,
         auto meta = parseSfo(sfoData);
         std::string titleId = meta["TITLE_ID"], packageVersion = meta["APP_VER"];
         // Собственный VPK Horizon не показываем как пакет для установки.
-        if (titleId == selfTitleId) {
+        if (titleId == selfTitleId || titleId == updaterTitleId) {
             std::memset(&ent, 0, sizeof ent);
             continue;
         }

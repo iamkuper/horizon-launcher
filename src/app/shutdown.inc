@@ -8,6 +8,7 @@ ftp.stop();
 storeCatalogSync.close();
 storeIconLoader.close();
 selfUpdateCheck.close();
+updaterSetup.close();
 uninstaller.finish();
 appSizes.close();
 trophyLoader.close();

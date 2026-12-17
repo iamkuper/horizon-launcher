@@ -4,7 +4,7 @@
 
 // Удаляем только приложения с карты памяти. Системные, картриджи, магазин и сам Horizon не трогаем.
 static bool canUninstall(const App &app) {
-    if (app.demo || app.isVpk || !validId(app.id) || app.id == storeId || app.id == selfTitleId ||
+    if (app.demo || app.isVpk || !validId(app.id) || app.id == storeId || app.id == selfTitleId || app.id == updaterTitleId ||
         app.id.rfind("NPXS", 0) == 0 || app.id.rfind("NPXM", 0) == 0)
         return false;
 #ifdef __vita__

@@ -327,10 +327,22 @@ static void testSelfUpdate() {
     CHECK(selfUpdateAvailable(release));
     CHECK(!parseSelfRelease(json("https://example.invalid/Horizon.vpk"), other));
     CHECK(!parseSelfRelease("{\"message\": \"rate limit\"}", other));
+    // Updater в релизе не подменяет сам Horizon, порядок файлов не важен.
+    const std::string updater = std::string(selfDownloadPrefix) + "v99.0.0/HorizonUpdater.zip";
+    auto asset = [](const std::string &link) { return "{\"browser_download_url\": \"" + link + "\"}"; };
+    for (const std::string &files : {asset(updater) + "," + asset(url), asset(url) + "," + asset(updater)}) {
+        CHECK(parseSelfRelease("{\"tag_name\": \"v99.0.0\", \"assets\": [" + files + "]}", other));
+        CHECK(other.url == url && other.updaterUrl == updater);
+    }
+    CHECK(release.updaterUrl.empty());
+    CHECK(!validUpdaterUrl("https://example.invalid/HorizonUpdater.zip"));
+    CHECK(releaseAppVer("0.8.7") == "00.87" && releaseAppVer("0.8.10").empty());
+    release.updaterUrl = updater;
     release.checkedAt = 123;
     writeSelfRelease("self.tsv", release);
     other = readSelfRelease("self.tsv");
     CHECK(other.version == release.version && other.url == url && other.checkedAt == 123);
+    CHECK(other.updaterUrl == updater);
     other.version = appVersion;
     CHECK(!selfUpdateAvailable(other));
     other.version = "9/../x";
@@ -340,6 +352,16 @@ static void testSelfUpdate() {
     CHECK(s.start());
     App a = app(selfTitleId, "99.0.0");
     installs = 0;
+    // Установка Updater принимает только его собственный пакет.
+    CHECK(!installVerifiedPackage("self.zip", "unpacked", updaterTitleId));
+    CHECK(installVerifiedPackage("updater.zip", "unpacked", updaterTitleId));
+    CHECK(UpdaterSetup::installed());
+    SelfRelease old;
+    old.version = "0.8.7";
+    CHECK(UpdaterSetup::current(old));
+    old.version = "0.8.8";
+    CHECK(!UpdaterSetup::current(old));
+    CHECK(!std::filesystem::exists("unpacked"));
     // Чужой пакет не сохраняем.
     CHECK(s.enqueue(a, false) && !finish(s)[0].second);
     CHECK(!std::filesystem::exists(UpdateService::selfPackagePath("99.0.0")));
@@ -355,7 +377,7 @@ static void testUninstallRules() {
     App a = app("GAME00001", "1.1");
     a.imageRoot = "ux0:app/GAME00001/sce_sys/";
     CHECK(canUninstall(a));
-    for (const char *id : {"NPXS10000", "VLCH00001", "HZNSTR001", "bad"}) {
+    for (const char *id : {"NPXS10000", "VLCH00001", "HZNUPDT01", "HZNSTR001", "bad"}) {
         App other = a;
         other.id = id;
         CHECK(!canUninstall(other));

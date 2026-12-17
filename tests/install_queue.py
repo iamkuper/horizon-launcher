@@ -16,10 +16,16 @@ def archive(path, entries, method=zipfile.ZIP_DEFLATED):
             z.writestr(name, data)
 
 
-def sfo(key, value):
-    key, value = key.encode() + b'\0', value.encode() + b'\0'
-    return struct.pack('<IIIII', 0x46535000, 0x101, 36, 36 + len(key), 1) + struct.pack(
-        '<HHIII', 0, 0x0204, len(value), len(value), 0) + key + value
+def sfo(**fields):
+    index, keys, values = b'', b'', b''
+    for key, value in fields.items():
+        data = value.encode() + b'\0'
+        index += struct.pack('<HHIII', len(keys), 0x0204, len(data), len(data), len(values))
+        keys += key.encode() + b'\0'
+        values += data
+    start = 20 + len(index)
+    return struct.pack('<IIIII', 0x46535000, 0x101, start, start + len(keys),
+                       len(fields)) + index + keys + values
 
 
 with tempfile.TemporaryDirectory(prefix='horizon-queue-') as tmp:
@@ -30,7 +36,9 @@ with tempfile.TemporaryDirectory(prefix='horizon-queue-') as tmp:
                     f'-I{sdl}/include/SDL2', str(root / 'tests/install_queue.cpp'), '-o',
                     str(tmp / 'test'), *libs, '-framework', 'OpenGL', '-lz'], check=True)
     archive(tmp / 'good.zip', [('eboot.bin', 'root')])
-    archive(tmp / 'self.zip', [('sce_sys/param.sfo', sfo('TITLE_ID', 'VLCH00001'))])
+    archive(tmp / 'self.zip', [('sce_sys/param.sfo', sfo(TITLE_ID='VLCH00001'))])
+    archive(tmp / 'updater.zip', [('eboot.bin', 'x'), ('sce_sys/param.sfo', sfo(
+        TITLE_ID='HZNUPDT01', APP_VER='00.87'))])
     archive(tmp / 'nested.zip', [('data/eboot.bin', 'nested'), ('old_eboot.bin', 'prefix'),
                                  ('eboot.bin', 'root')])
     archive(tmp / 'escape.zip', [('../escaped.txt', 'x')])

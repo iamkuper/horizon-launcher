@@ -44,6 +44,7 @@
 #ifdef __vita__
 #include <malloc.h>
 #include <psp2/appmgr.h>
+#include <psp2/shellutil.h>
 #include <psp2/promoterutil.h>
 #include <psp2/apputil.h>
 #include <psp2/ctrl.h>
@@ -92,6 +93,7 @@ extern "C" {
 #include "modules/metadata.h"
 #include "modules/updates.h"
 #include "modules/selfUpdate.h"
+#include "modules/updaterSetup.h"
 #include "modules/uninstall.h"
 #include "modules/appList.h"
 #include "modules/library.h"
@@ -103,6 +105,9 @@ extern "C" {
 #include "modules/power.h"
 #include "modules/startup.h"
 
+#ifdef HORIZON_UPDATER
+#include "app/updater.inc"
+#else
 int main(int argc, char **argv) {
     // Инициализация и обработчики используют общее состояние приложения.
 #include "app/bootstrap.inc"
@@ -117,3 +122,4 @@ int main(int argc, char **argv) {
 
 #include "app/shutdown.inc"
 }
+#endif

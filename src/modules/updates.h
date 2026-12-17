@@ -624,9 +624,7 @@ struct UpdateService {
     }
     // Horizon не заменяет сам себя: проверенный VPK кладем в ux0:vpk для VitaShell.
     static bool saveSelfPackage(const std::string &vpk, const std::string &version) {
-        std::vector<uint8_t> data;
-        if (!zipReadEntry(vpk, "sce_sys/param.sfo", data) ||
-            parseSfo(data)["TITLE_ID"] != selfTitleId)
+        if (!packageHasTitle(vpk, selfTitleId))
             return false;
         std::string target = selfPackagePath(version);
         makeDirectories(target.substr(0, target.rfind('/')));
@@ -942,11 +940,9 @@ struct UpdateService {
         return done && success;
     }
 #endif
-    // Передает распакованный пакет системному установщику Vita и ожидает результат.
-    static bool install(const UpdateJob &job, const std::string &folder, UpdateService *self) {
-        PerformanceScope perfScope("update.install");
+    // Ставит распакованный пакет, если его Title ID совпадает с ожидаемым.
+    static bool promoteFolder(const std::string &folder, const std::string &expectedId) {
 #ifdef __vita__
-        setProgress(self, {job.id, job.title, 0, 0, 2, job.packageInstall});
         auto values = sfo(folder + "/sce_sys/param.sfo");
         if (values.empty())
             values = sfo(folder + "/param.sfo");
@@ -957,9 +953,24 @@ struct UpdateService {
         for (char &c : packageId)
             if (c >= 'a' && c <= 'z')
                 c -= 32;
-        if (packageId != job.packageId || !makePackageHead(folder))
+        if (packageId != expectedId || !makePackageHead(folder))
             return false;
         return runPromoter([&] { return scePromoterUtilityPromotePkg(folder.c_str(), 0); });
+#else
+        // На Mac вместо установщика копируем сведения о приложении.
+        const std::string target = "build/app/" + expectedId + "/sce_sys";
+        std::error_code error;
+        std::filesystem::create_directories(target, error);
+        return std::filesystem::copy_file(folder + "/sce_sys/param.sfo", target + "/param.sfo",
+                                          std::filesystem::copy_options::overwrite_existing, error);
+#endif
+    }
+    // Передает распакованный пакет системному установщику Vita и ожидает результат.
+    static bool install(const UpdateJob &job, const std::string &folder, UpdateService *self) {
+        PerformanceScope perfScope("update.install");
+#ifdef __vita__
+        setProgress(self, {job.id, job.title, 0, 0, 2, job.packageInstall});
+        return promoteFolder(folder, job.packageId);
 #else
         (void)self;
         return testInstall && testInstall(job, folder);

@@ -421,9 +421,9 @@ static SDL_Texture *createStoreIntroGradient() {
     return texture;
 }
 
-// Выделяем белый знак Horizon из плитки магазина. Альфа-канал
+// Выделяем белый знак Horizon из плитки. Альфа-канал
 // вычисляем по красному каналу, сохраняя сглаженные края.
-static SDL_Texture *createStoreIntroLogo(const std::string &path) {
+static SDL_Texture *createStoreIntroLogo(const std::string &path, int backgroundRed = 3) {
     int w = 0, h = 0, n = 0;
     if (!stbi_info(path.c_str(), &w, &h, &n) || w <= 0 || h <= 0 || (int64_t)w * h > 4096 * 4096)
         return nullptr;
@@ -441,7 +441,6 @@ static SDL_Texture *createStoreIntroLogo(const std::string &path) {
         auto *row = (Uint8 *)surface->pixels + y * surface->pitch;
         for (int x = 0; x < w; x++) {
             const stbi_uc *p = src + ((size_t)y * w + x) * 4;
-            int backgroundRed = 3;
             int alpha = std::max(
                 0, std::min(255, ((int)p[0] - backgroundRed) * 255 / (255 - backgroundRed)));
             int i = x * 4;

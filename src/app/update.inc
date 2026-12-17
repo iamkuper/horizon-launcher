@@ -77,16 +77,53 @@ if (networkChecksReady && deviceStatus.network == 1 && !updates.busy() && !ftp.u
 }
 {
     const std::string knownVersion = selfRelease.version;
-    if (selfUpdateCheck.take(selfRelease)) {
+    const bool selfCheckEnded = selfUpdateCheck.thread && selfUpdateCheck.done.load();
+    const bool selfCheckOk = selfUpdateCheck.take(selfRelease);
+    if (selfCheckOk) {
         selfRelease.checkedAt = (int64_t)time(nullptr);
         writeSelfRelease(selfReleasePath, selfRelease);
+        updaterCurrent = UpdaterSetup::current(selfRelease);
         selfPackageReady =
             selfUpdateAvailable(selfRelease) &&
             UpdateService::fileSize(UpdateService::selfPackagePath(selfRelease.version)) > 0;
         // Сообщаем о каждом выпуске один раз, дальше он виден в настройках.
-        if (selfUpdateAvailable(selfRelease) && selfRelease.version != knownVersion)
+        if (selfUpdateAvailable(selfRelease) &&
+            (selfCheckManual || selfRelease.version != knownVersion))
             announce((russianUi ? "Доступен Horizon " : "Horizon available: ") + selfRelease.version);
         redraw = true;
+    }
+    if (selfCheckEnded && selfCheckManual) {
+        selfCheckManual = false;
+        if (!selfCheckOk)
+            announce("Could not check for updates");
+        else if (!selfUpdateAvailable(selfRelease))
+            announce("The latest version is already installed");
+        redraw = true;
+    }
+}
+// Updater новой версии ставим в фоне без уведомлений, чтобы обновление началось сразу по кнопке.
+if (networkChecksReady && deviceStatus.network == 1 && !updates.busy() && !ftp.uploading &&
+    !uninstaller.running() && !updaterSetup.running() && !updaterCurrent &&
+    selfUpdateAvailable(selfRelease) &&
+    (!nextUpdaterSetupAt || SDL_TICKS_PASSED(SDL_GetTicks(), nextUpdaterSetupAt))) {
+    nextUpdaterSetupAt = SDL_GetTicks() + 15u * 60u * 1000u;
+    updaterSetup.start(selfRelease);
+}
+{
+    bool ready = false;
+    if (updaterSetup.take(ready)) {
+        updaterInstalled = UpdaterSetup::installed();
+        updaterCurrent = UpdaterSetup::current(selfRelease);
+        redraw = true;
+        if (updaterLaunchPending) {
+            // Прежний Updater тоже умеет обновить Horizon.
+            if (ready || updaterInstalled)
+                launchUpdater();
+            else {
+                updaterLaunchPending = false;
+                announce("Could not install Horizon Updater");
+            }
+        }
     }
 }
 std::vector<StoreRelease> refreshedStore;

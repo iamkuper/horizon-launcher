@@ -577,6 +577,12 @@ bool pausedDownloadsRestored = false;
 SelfRelease selfRelease = readSelfRelease(selfReleasePath);
 SelfUpdateCheck selfUpdateCheck;
 Uninstaller uninstaller;
+// Horizon Updater ставится заранее. Если кнопку нажали раньше, запускаем его сразу после установки.
+UpdaterSetup updaterSetup;
+bool updaterInstalled = UpdaterSetup::installed(), updaterCurrent = UpdaterSetup::current(selfRelease),
+     updaterLaunchPending = false;
+Uint32 nextUpdaterSetupAt = 0;
+bool selfCheckManual = false; // Проверку запустил пользователь, нужен ответ на экране.
 AppSizeLoader appSizes;
 TrophyLoader trophyLoader;
 trophyLoader.start();

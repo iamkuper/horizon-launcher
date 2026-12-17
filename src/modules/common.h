@@ -22,6 +22,7 @@ static constexpr int tabStartX = 76, tabY = 97, tabH = 34, tabGap = 13, tabPaddi
 static constexpr int cardX = 50, cardY = 171, cardSize = 144, cardStep = 144;
 static constexpr const char *storeId = "HZNSTR001";
 static constexpr const char *selfTitleId = "VLCH00001";
+static constexpr const char *updaterTitleId = "HZNUPDT01";
 static constexpr const char *pkgjId = "PKGJ00000";
 static const char *tabNames[] = {"All", "Homebrew", "Vita", "PSP", "PSOne", "App"};
 static constexpr int tabCount = sizeof(tabNames) / sizeof(tabNames[0]);

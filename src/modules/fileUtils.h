@@ -179,6 +179,12 @@ static bool zipReadEntry(const std::string &path, const std::string &wanted,
     return false;
 }
 
+// Проверяет, что архив содержит именно это приложение.
+static bool packageHasTitle(const std::string &vpk, const std::string &titleId) {
+    std::vector<uint8_t> data;
+    return zipReadEntry(vpk, "sce_sys/param.sfo", data) && parseSfo(data)["TITLE_ID"] == titleId;
+}
+
 static bool makeDirectories(const std::string &path) {
     std::string current;
     for (size_t i = 0; i < path.size(); ++i) {

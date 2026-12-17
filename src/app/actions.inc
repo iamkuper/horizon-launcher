@@ -25,7 +25,32 @@ auto resumeDownloadsFromSystemUi = [&]() {
 #endif
 };
 
+#ifdef __vita__
+// Освобождает частоты и сеть и просит систему открыть приложение.
+auto requestAppLaunch = [&](const std::string &id) {
+    clocks.restore();
+    // Блокировка главного потока могла остаться после остановки загрузки.
+    if (powerSleepLock) {
+        sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+        powerSleepLock = false;
+    }
+    traceAppTransition("launch.ftp.stop.begin");
+    ftp.stop();
+    traceAppTransition("launch.ftp.stop.done");
+    std::string uri = "psgm:play?titleid=" + id;
+    traceAppTransition("launch.request", uri.c_str());
+    int result = sceAppMgrLaunchAppByUri(0x20000, uri.c_str());
+    char launchResult[48];
+    std::snprintf(launchResult, sizeof launchResult, "result=%08X", (unsigned)result);
+    traceAppTransition("launch.result", launchResult);
+    return result;
+};
+#endif
 auto launchApp = [&](int index) {
+    if (updaterSetup.installing.load()) {
+        announce("Wait for update to finish");
+        return;
+    }
     if (updates.installing()) {
         announce(tr("Wait for update to finish"));
         return;
@@ -115,21 +140,7 @@ auto launchApp = [&](int index) {
     const bool countsAsGame = appCategory(a) != 5 && a.id != storeId;
     if (countsAsGame)
         savePlaySession(playSessionPath, a.id);
-    clocks.restore();
-    // Блокировка главного потока могла остаться после остановки загрузки.
-    if (powerSleepLock) {
-        sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
-        powerSleepLock = false;
-    }
-    traceAppTransition("launch.ftp.stop.begin");
-    ftp.stop();
-    traceAppTransition("launch.ftp.stop.done");
-    std::string uri = "psgm:play?titleid=" + a.id;
-    traceAppTransition("launch.request", uri.c_str());
-    int result = sceAppMgrLaunchAppByUri(0x20000, uri.c_str());
-    char launchResult[48];
-    std::snprintf(launchResult, sizeof launchResult, "result=%08X", (unsigned)result);
-    traceAppTransition("launch.result", launchResult);
+    int result = requestAppLaunch(a.id);
     if (result < 0) {
         updates.resumeAfterLaunchFailure();
         std::remove(resumePath);
@@ -768,6 +779,11 @@ auto selfUpdateLabel = [&]() -> std::string {
     if (!selfUpdateAvailable(selfRelease))
         return appVersion;
     const std::string &version = selfRelease.version;
+    if (updaterInstalled || !selfRelease.updaterUrl.empty()) {
+        if (updaterLaunchPending)
+            return tr("Preparing the update");
+        return std::string(appVersion) + (russianUi ? " - Установить " : " - Install ") + version;
+    }
     if (updates.isManuallyPaused(selfTitleId))
         return version + ": " + tr("Download paused");
     if (updates.isQueued(selfTitleId)) {
@@ -794,6 +810,71 @@ auto downloadSelfUpdate = [&]() {
     self.latestVpkUrl = selfRelease.url;
     if (!updates.enqueue(self, false))
         announce("Could not queue update");
+};
+// Передает управление Horizon Updater: он закроет Horizon, обновит его и вернет обратно.
+auto launchUpdater = [&]() {
+    updaterLaunchPending = false;
+    ftp.sample();
+    if (ftp.uploading) {
+        announce("Wait for FTP transfer");
+        return;
+    }
+    if (uninstaller.running()) {
+        announce("Wait for deletion to finish");
+        return;
+    }
+#ifdef __vita__
+    if (!updates.pauseForLaunch()) {
+        updates.resumeAfterLaunchFailure();
+        announce("Wait for update to finish");
+        return;
+    }
+    if (coverAsync)
+        coverLoader.pauseAndWait();
+    if (requestAppLaunch(updaterTitleId) >= 0) {
+        traceAppTransition("launcher.exit", "updater");
+        sceKernelExitProcess(0);
+    }
+    updates.resumeAfterLaunchFailure();
+    if (coverAsync)
+        coverLoader.resume();
+    if (settings.values[8])
+        ftp.update(deviceStatus);
+    announce("Could not start Horizon Updater");
+#else
+    announce("Horizon Updater is available on Vita");
+#endif
+};
+auto installSelfUpdate = [&]() {
+    if (updaterLaunchPending)
+        return;
+    if (!selfUpdateAvailable(selfRelease)) {
+        if (deviceStatus.network != 1) {
+            announce("No internet connection");
+            return;
+        }
+        // Проверка могла уже идти в фоне, тогда ждем ее ответа.
+        selfCheckManual = selfUpdateCheck.thread || selfUpdateCheck.start();
+        announce(selfCheckManual ? "Checking for updates" : "Could not check for updates");
+        return;
+    }
+    if (!updaterInstalled && selfRelease.updaterUrl.empty()) {
+        // В релизе нет Updater: сохраняем VPK для установки через VitaShell.
+        downloadSelfUpdate();
+        return;
+    }
+    if (deviceStatus.network != 1) {
+        announce("No internet connection");
+        return;
+    }
+    if (updaterCurrent || selfRelease.updaterUrl.empty()) {
+        launchUpdater();
+        return;
+    }
+    if (updaterSetup.running() || updaterSetup.start(selfRelease))
+        updaterLaunchPending = true;
+    else
+        announce("Could not start Horizon Updater");
 };
 
 auto changeSetting = [&](int direction) {
@@ -948,7 +1029,7 @@ auto changeSetting = [&](int direction) {
     } else if (row == 20) {
         fullResetConfirm = true;
     } else if (row == 21) {
-        downloadSelfUpdate();
+        installSelfUpdate();
         lastInput = SDL_GetTicks();
     } else if (row == 13) {
         ftp.sample();
