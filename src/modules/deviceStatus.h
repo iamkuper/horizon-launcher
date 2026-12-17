@@ -191,11 +191,47 @@ struct FtpService {
 #endif
         return false;
     }
+#ifdef __vita__
+    SDL_Thread *stopThread = nullptr;
+    std::atomic<bool> stopDone{false};
+    static int runStop(void *raw) {
+        ftpvita_fini();
+        static_cast<FtpService *>(raw)->stopDone.store(true);
+        return 0;
+    }
+    // Сервер закрывается в отдельном потоке: зависший клиент не должен держать экран.
+    // Обычно это занимает миллисекунды, дольше секунды не ждем.
+    void stopServer() {
+        startupMark("ftp.stop.begin");
+        stopDone.store(false);
+        stopThread = SDL_CreateThread(runStop, "ftp-stop", this);
+        if (!stopThread) {
+            ftpvita_fini();
+            startupMark("ftp.stop.done");
+            return;
+        }
+        for (int i = 0; i < 100 && !stopDone.load(); ++i)
+            SDL_Delay(10);
+        if (!stopFinished())
+            startupMark("ftp.stop.background");
+    }
+    // Новый сервер можно запускать только после полной остановки прежнего.
+    bool stopFinished() {
+        if (!stopThread)
+            return true;
+        if (!stopDone.load())
+            return false;
+        SDL_WaitThread(stopThread, nullptr);
+        stopThread = nullptr;
+        startupMark("ftp.stop.done");
+        return true;
+    }
+#endif
     // Останавливает сервер и сбрасывает состояние подключения.
     void stop() {
 #ifdef __vita__
         if (running)
-            ftpvita_fini();
+            stopServer();
 #endif
         running = false;
         uploading = false;
@@ -222,7 +258,7 @@ struct FtpService {
             startupMark("ftp.server.restarting");
             stop();
         }
-        if (!SDL_TICKS_PASSED(SDL_GetTicks(), retryAt))
+        if (!stopFinished() || !SDL_TICKS_PASSED(SDL_GetTicks(), retryAt))
             return;
         char ip[32]{};
         unsigned short port = 0;

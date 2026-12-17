@@ -733,6 +733,23 @@ Uint32 idleBlackStarted = 0;
 Uint32 wakeInputAt = 0, previousLoopTick = SDL_GetTicks();
 int prevSyncFrame = -1;
 
+#ifdef __vita__
+// Снимает ожидание сна. Обычно это делает системное событие, но оно приходит не всегда:
+// без запасного пути экран остался бы погашенным и не реагировал на кнопки.
+auto leavePowerSuspend = [&](const char *reason) {
+    if (!powerSuspended)
+        return;
+    powerSuspended = false;
+    char detail[48];
+    std::snprintf(detail, sizeof detail, "%s %u ms", reason, SDL_GetTicks() - powerSuspendedAt);
+    startupLog.mark("power.suspend.left", detail);
+    clocks.restore();
+    if (!storeKeyboardOpen && !renameOpen)
+        resumeDownloadsFromSystemUi();
+    ftpRestartPending = true;
+};
+#endif
+
 // Останавливаем приложение штатно, чтобы потоки закрыли файлы до удаления данных.
 auto confirmFullReset = [&]() {
     ftp.sample();

@@ -302,22 +302,19 @@ if (powerEvents) {
     startupLog.mark("power.hardware.event", detail);
     if (powerEvents & (SCE_POWER_CB_SYSTEM_SUSPEND | SCE_POWER_CB_APP_SUSPEND)) {
         powerSuspended = true;
+        powerSuspendedAt = SDL_GetTicks();
         clocks.restore();
         pauseDownloadsForSystemUi();
         // Закрываем сокеты до приостановки приложения, если уведомление
         // успело поступить в главный поток до системного сна.
-        if (ftp.running) {
-            startupLog.mark("power.suspend.ftp.stop.begin");
-            ftp.stop();
-            startupLog.mark("power.suspend.ftp.stop.done");
-        }
+        ftp.stop();
         if (powerSleepLock) {
             sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
             powerSleepLock = false;
         }
     }
     if (powerEvents & (SCE_POWER_CB_SYSTEM_RESUME | SCE_POWER_CB_APP_RESUME)) {
-        powerSuspended = false;
+        leavePowerSuspend("resume");
         clocks.restore();
         if (!storeKeyboardOpen && !renameOpen)
             resumeDownloadsFromSystemUi();
@@ -336,7 +333,7 @@ if (SDL_TICKS_PASSED(systemEventNow, nextSystemEventCheck)) {
     SceAppMgrSystemEvent systemEvent{};
     if (sceAppMgrReceiveSystemEvent(&systemEvent) >= 0 &&
         systemEvent.systemEvent == SCE_APPMGR_SYSTEMEVENT_ON_RESUME) {
-        powerSuspended = false;
+        leavePowerSuspend("system_event");
         startupLog.mark("power.app.resume.system_event");
         clocks.restore();
         if (!storeKeyboardOpen && !renameOpen)
@@ -385,8 +382,21 @@ if (storeOpen && storeKeyboardOpen) {
     }
 }
 if (powerSuspended) {
-    SDL_Delay(50);
-    continue;
+    // Нажатие любой кнопки означает, что приставка не спит. Не все кнопки приходят событием SDL.
+    // Младшие 16 бит - игровые кнопки; питание, громкость и наушники не учитываем.
+    SceCtrlData buttons{};
+    if (sceCtrlPeekBufferPositiveExt(0, &buttons, 1) > 0 && (buttons.buttons & 0xFFFFu)) {
+        leavePowerSuspend("button");
+        lastInput = SDL_GetTicks();
+        idleDisplayOff = false;
+    } else if ((Uint32)(SDL_GetTicks() - powerSuspendedAt) >= 8000u)
+        // Система предупредила о сне, но не уснула: так бывает, когда сон запрещен на зарядке.
+        leavePowerSuspend("timeout");
+    else {
+        SDL_Delay(50);
+        continue;
+    }
+    redraw = true;
 }
 #endif
 

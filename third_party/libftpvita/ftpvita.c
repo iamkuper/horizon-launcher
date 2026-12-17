@@ -66,6 +66,11 @@ static int server_sockfd;
 static int number_clients = 0;
 static ftpvita_client_info_t *client_list = NULL;
 static SceUID client_list_mtx;
+static unsigned int server_alive = 0, server_stopping = 0;
+static int server_is_stopping(void)
+{
+	return __atomic_load_n(&server_stopping, __ATOMIC_RELAXED);
+}
 
 static int netctl_init = -1;
 static int net_init = -1;
@@ -109,12 +114,12 @@ static inline int client_recv_data_raw(ftpvita_client_info_t *client, void *buf,
 	}
 }
 
-static inline void client_send_data_raw(ftpvita_client_info_t *client, const void *buf, unsigned int len)
+static inline int client_send_data_raw(ftpvita_client_info_t *client, const void *buf, unsigned int len)
 {
 	if (client->data_con_type == FTP_DATA_CONNECTION_ACTIVE) {
-		sceNetSend(client->data_sockfd, buf, len, 0);
+		return sceNetSend(client->data_sockfd, buf, len, 0);
 	} else {
-		sceNetSend(client->pasv_sockfd, buf, len, 0);
+		return sceNetSend(client->pasv_sockfd, buf, len, 0);
 	}
 }
 
@@ -178,6 +183,7 @@ static void cmd_PASV_func(ftpvita_client_info_t *client)
 		SCE_NET_SOCK_STREAM,
 		0);
 
+	client->pasv_sockfd = -1;
 	DEBUG("PASV data socket fd: %d\n", client->data_sockfd);
 
 	/* Fill the data socket address */
@@ -293,12 +299,24 @@ static void client_open_data_connection(ftpvita_client_info_t *client)
 
 static void client_close_data_connection(ftpvita_client_info_t *client)
 {
-	sceNetSocketClose(client->data_sockfd);
-	/* In passive mode we have to close the client pasv socket too */
-	if (client->data_con_type == FTP_DATA_CONNECTION_PASSIVE) {
-		sceNetSocketClose(client->pasv_sockfd);
-	}
+	int type, data_sockfd, pasv_sockfd;
+
+	/* Сначала убираем сокеты из записи клиента: остановка сервера не должна
+	 * прервать чужой сокет, который получил освободившийся номер. */
+	sceKernelLockMutex(client_list_mtx, 1, NULL);
+	type = client->data_con_type;
+	data_sockfd = client->data_sockfd;
+	pasv_sockfd = client->pasv_sockfd;
 	client->data_con_type = FTP_DATA_CONNECTION_NONE;
+	client->data_sockfd = client->pasv_sockfd = -1;
+	sceKernelUnlockMutex(client_list_mtx, 1);
+
+	if (type == FTP_DATA_CONNECTION_NONE)
+		return;
+	sceNetSocketClose(data_sockfd);
+	/* In passive mode we have to close the client pasv socket too */
+	if (type == FTP_DATA_CONNECTION_PASSIVE && pasv_sockfd >= 0)
+		sceNetSocketClose(pasv_sockfd);
 }
 
 static int gen_list_format(char *out, int n, int dir, const SceIoStat *stat, const char *filename)
@@ -516,7 +534,7 @@ static void send_file(ftpvita_client_info_t *client, const char *path)
 {
 	unsigned char *buffer;
 	SceUID fd;
-	unsigned int bytes_read;
+	int bytes_read, failed = 0;
 
 	DEBUG("Opening: %s\n", path);
 
@@ -535,14 +553,23 @@ static void send_file(ftpvita_client_info_t *client, const char *path)
 
         __atomic_fetch_add(&download_active,1,__ATOMIC_RELAXED);
 		while ((bytes_read = sceIoRead (fd, buffer, file_buf_size)) > 0) {
-			client_send_data_raw(client, buffer, bytes_read);
+			if (server_is_stopping() || client_send_data_raw(client, buffer, bytes_read) < 0) {
+				failed = 1;
+				break;
+			}
 		}
+		/* После сна чтение открытого файла возвращает ошибку. */
+		if (bytes_read < 0)
+			failed = 1;
 
         __atomic_fetch_sub(&download_active,1,__ATOMIC_RELAXED);
 		sceIoClose(fd);
 		free(buffer);
 		client->restore_point = 0;
-		client_send_ctrl_msg(client, "226 Transfer completed." FTPVITA_EOL);
+		if (failed)
+			client_send_ctrl_msg(client, "426 Connection closed; transfer aborted." FTPVITA_EOL);
+		else
+			client_send_ctrl_msg(client, "226 Transfer completed." FTPVITA_EOL);
 		client_close_data_connection(client);
 
 	} else {
@@ -952,40 +979,43 @@ static void client_list_thread_end()
 	ftpvita_client_info_t *it;
 	const int data_abort_flags = SCE_NET_SOCKET_ABORT_FLAG_RCV_PRESERVATION |
 				SCE_NET_SOCKET_ABORT_FLAG_SND_PRESERVATION;
+	int attempt;
 
-	sceKernelLockMutex(client_list_mtx, 1, NULL);
-
-	it = client_list;
-
-	/* Iterate over the client list and close their sockets */
-	while (it) {
-		/* Abort the client's control socket, only abort
-		 * receiving data so we can still send control messages */
-		sceNetSocketAbort(it->ctrl_sockfd,
-			SCE_NET_SOCKET_ABORT_FLAG_RCV_PRESERVATION);
-
-		/* If there's an open data connection, abort it */
-		if (it->data_con_type != FTP_DATA_CONNECTION_NONE) {
-			sceNetSocketAbort(it->data_sockfd, data_abort_flags);
-			if (it->data_con_type == FTP_DATA_CONNECTION_PASSIVE) {
-				sceNetSocketAbort(it->pasv_sockfd, data_abort_flags);
-			}
+	/* Прерывание действует только на вызов, который уже ждет. Клиент мог быть между вызовами,
+	 * поэтому повторяем, пока все клиенты не выйдут. */
+	for (attempt = 0;; attempt++) {
+		sceKernelLockMutex(client_list_mtx, 1, NULL);
+		if (!number_clients) {
+			sceKernelUnlockMutex(client_list_mtx, 1);
+			break;
 		}
 
-		it = it->next;
-	}
+		it = client_list;
 
-	sceKernelUnlockMutex(client_list_mtx, 1);
+		/* Iterate over the client list and close their sockets */
+		while (it) {
+			/* Abort the client's control socket, only abort
+			 * receiving data so we can still send control messages */
+			if (it->ctrl_sockfd >= 0)
+				sceNetSocketAbort(it->ctrl_sockfd, attempt < 10 ?
+					SCE_NET_SOCKET_ABORT_FLAG_RCV_PRESERVATION : data_abort_flags);
 
-	/* Клиенты удаляют себя из списка под тем же mutex.
-	 * Ожидаем их выхода уже после освобождения блокировки. */
-	for (;;) {
-		sceKernelLockMutex(client_list_mtx, 1, NULL);
-		int remaining = number_clients;
+			/* If there's an open data connection, abort it */
+			if (it->data_con_type != FTP_DATA_CONNECTION_NONE) {
+				sceNetSocketAbort(it->data_sockfd, data_abort_flags);
+				if (it->data_con_type == FTP_DATA_CONNECTION_PASSIVE && it->pasv_sockfd >= 0) {
+					sceNetSocketAbort(it->pasv_sockfd, data_abort_flags);
+				}
+			}
+
+			it = it->next;
+		}
+
 		sceKernelUnlockMutex(client_list_mtx, 1);
-		if (!remaining)
-			break;
-		sceKernelDelayThread(1000);
+
+		/* Клиенты удаляют себя из списка под тем же mutex.
+		 * Ожидаем их выхода уже после освобождения блокировки. */
+		sceKernelDelayThread(20 * 1000);
 	}
 }
 
@@ -999,7 +1029,7 @@ static int client_thread(SceSize args, void *argp)
 
 	client_send_ctrl_msg(client, "220 FTPVita Server ready." FTPVITA_EOL);
 
-	while (1) {
+	while (!server_is_stopping()) {
 		memset(client->recv_buffer, 0, sizeof(client->recv_buffer));
 
 		client->n_recv = sceNetRecv(client->ctrl_sockfd, client->recv_buffer, sizeof(client->recv_buffer), 0);
@@ -1043,15 +1073,14 @@ static int client_thread(SceSize args, void *argp)
 	}
 
 	/* Close the client's socket */
-	sceNetSocketClose(client->ctrl_sockfd);
+	sceKernelLockMutex(client_list_mtx, 1, NULL);
+	int ctrl_sockfd = client->ctrl_sockfd;
+	client->ctrl_sockfd = -1;
+	sceKernelUnlockMutex(client_list_mtx, 1);
+	sceNetSocketClose(ctrl_sockfd);
 
 	/* If there's an open data connection, close it */
-	if (client->data_con_type != FTP_DATA_CONNECTION_NONE) {
-		sceNetSocketClose(client->data_sockfd);
-		if (client->data_con_type == FTP_DATA_CONNECTION_PASSIVE) {
-			sceNetSocketClose(client->pasv_sockfd);
-		}
-	}
+	client_close_data_connection(client);
 
 	DEBUG("Client thread %i exiting!\n", client->num);
 
@@ -1063,7 +1092,6 @@ static int client_thread(SceSize args, void *argp)
 	return 0;
 }
 
-static unsigned int server_alive=0,server_stopping=0;
 int ftpvita_server_healthy(void){
  return ftp_initialized&&__atomic_load_n(&server_alive,__ATOMIC_RELAXED)&&!__atomic_load_n(&server_stopping,__ATOMIC_RELAXED);
 }
@@ -1118,6 +1146,7 @@ static int server_thread(SceSize args, void *argp)
 			client->thid = client_thid;
 			client->ctrl_sockfd = client_sockfd;
 			client->data_con_type = FTP_DATA_CONNECTION_NONE;
+			client->data_sockfd = client->pasv_sockfd = -1;
 			strcpy(client->cur_path, FTP_DEFAULT_PATH);
 			memcpy(&client->addr, &clientaddr, sizeof(client->addr));
 

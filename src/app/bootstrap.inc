@@ -869,6 +869,7 @@ FtpService ftp;
 PowerClocks clocks;
 #ifdef __vita__
 bool powerSuspended = false;
+Uint32 powerSuspendedAt = 0;
 #endif
 Uint32 statsFrom = SDL_GetTicks(), statsNext = 0, lastWork = 0;
 int statsFrames = 0, statsFps = 0;

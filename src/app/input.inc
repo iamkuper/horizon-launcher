@@ -769,6 +769,10 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
                                e.type == SDL_JOYBUTTONDOWN || e.type == SDL_JOYHATMOTION ||
                                e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEMOTION ||
                                e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION;
+#ifdef __vita__
+    if (physicalInput)
+        leavePowerSuspend("input");
+#endif
     // Ввод, доставленный Horizon, служит запасным признаком возврата,
     // если оболочка не прислала событие фокуса.
     if (physicalInput && !storeKeyboardOpen && systemUiPausedDownloads)
@@ -793,7 +797,7 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
     }
     if (e.type == SDL_APP_DIDENTERFOREGROUND) {
 #ifdef __vita__
-        powerSuspended = false;
+        leavePowerSuspend("foreground");
 #endif
         resumeDownloadsFromSystemUi();
         startupLog.mark("power.app.foreground");
