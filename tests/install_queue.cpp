@@ -51,11 +51,14 @@ static int fakeDownload(const UpdateJob &job, const std::string &path, UpdateSer
         SDL_LockMutex(self->mutex);
         self->downloadActive = true;
         SDL_UnlockMutex(self->mutex);
-        while (!self->manualPauseRequested && !self->pauseRequested)
+        while (!self->manualPauseRequested && !self->pauseRequested &&
+               !(job.automatic && self->automaticHeld))
             SDL_Delay(1);
         SDL_LockMutex(self->mutex);
         self->downloadActive = false;
         SDL_UnlockMutex(self->mutex);
+        if (!self->manualPauseRequested && !self->pauseRequested)
+            return -2;
         return -1;
     }
     copyFile(job.stage ? gameArchive : "good.zip", path);
@@ -372,6 +375,44 @@ static void testSelfUpdate() {
     s.close();
 }
 
+static void testChargingOnly() {
+    reset();
+    Settings settings;
+    for (int mode = 0; mode < updateModeCount; ++mode) {
+        setUpdateMode(settings, mode);
+        CHECK(updateMode(settings) == mode);
+        CHECK(saveSettings("mode.txt", settings) && updateMode(readSettings("mode.txt")) == mode);
+    }
+    UpdateService s;
+    CHECK(s.start());
+    App slow = app("SLOW00001", "1.1"), waiting = app("AUTO00001", "1.1"),
+        manual = app("USER00001", "1.1"), taken = app("USER00002", "1.1");
+    CHECK(s.enqueue(slow, true, true));
+    CHECK(waitFor([&] { return s.canCancel(slow.id) && !s.pauseRequested && s.downloadActive; }));
+    CHECK(s.enqueue(waiting, true, true) && s.enqueue(taken, true, true) && s.enqueue(manual));
+    // Обновление, запрошенное вручную, зарядки не ждет.
+    CHECK(s.enqueue(taken));
+    s.holdAutomatic(true);
+    std::vector<std::pair<std::string, bool>> results, part;
+    CHECK(waitFor([&] {
+        if (s.takeCompleted(part))
+            results.insert(results.end(), part.begin(), part.end());
+        return results.size() == 2 && !s.busy();
+    }));
+    for (const auto &result : results)
+        CHECK(result.second && result.first.rfind("USER", 0) == 0);
+    // Скачанная часть сохраняется, после подключения задание можно поставить снова.
+    CHECK(UpdateService::fileSize(UpdateService::updateBase(slow.id, "1.1") + ".part") > 0);
+    CHECK(!s.hasFailedUpdate(slow) && UpdateService::loadPendingJobs().empty());
+    s.holdAutomatic(false);
+    CHECK(s.enqueue(waiting, true, true) && finish(s)[0].second);
+    s.close();
+    UpdateJob job;
+    UpdateJob source{"AUTO00001", "t", "https://x/y", "1", "AUTO00001"};
+    source.automatic = true;
+    CHECK(UpdateService::parseJob(UpdateService::jobRow(source).substr(0, UpdateService::jobRow(source).size() - 1), job) && job.automatic);
+}
+
 static void testUninstallRules() {
     reset();
     App a = app("GAME00001", "1.1");
@@ -612,6 +653,7 @@ int main() {
     testTaskList();
     testNewReleases();
     testSelfUpdate();
+    testChargingOnly();
     std::printf("%s\n", failures ? "install queue: FAIL" : "install queue: PASS");
     return failures ? 1 : 0;
 }

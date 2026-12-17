@@ -1172,6 +1172,18 @@ if (SDL_TICKS_PASSED(now, nextStatusUpdate)) {
 #endif
 }
 
+// Сняли с зарядки: автоматические загрузки останавливаем. Поставили обратно: продолжаем.
+if (firstDeviceStatusLogged)
+    updates.holdAutomatic(settings.autoUpdateOnCharge && !deviceStatus.powerOnline);
+{
+    // Пока открыты настройки, режим еще могут перебирать.
+    static bool autoUpdatesOpen = false;
+    const bool open = autoUpdatesAllowed() && pausedDownloadsRestored && !settingsOpen;
+    if (open && !autoUpdatesOpen)
+        queueAvailableUpdates();
+    autoUpdatesOpen = open;
+}
+
 bool libScanning = libAsync && libLoader.isBusy();
 bool metaScanning = metaAsync && metaSync.isBusy();
 if (networkChecksReady && metaAsync && SDL_TICKS_PASSED(now, nextMetaSyncAt) && !metaSync.isBusy() && !updates.busy() &&

@@ -715,14 +715,18 @@ if (testStorePreview) {
 #ifndef __vita__
 deviceStatus = readDeviceStatus();
 #endif
+auto autoUpdatesAllowed = [&]() {
+    return settings.autoDownloadUpdates && deviceStatus.network == 1 &&
+           (!settings.autoUpdateOnCharge || deviceStatus.powerOnline);
+};
 auto queueAvailableUpdates = [&]() {
-    if (!settings.autoDownloadUpdates || deviceStatus.network != 1)
+    if (!autoUpdatesAllowed())
         return;
     for (const App &app : apps)
         if (hasAvailableUpdate(app) && !app.latestVpkUrl.empty() &&
             !updates.hasFailedUpdate(app) &&
             (!updates.hasDownloadedUpdate(app) || settings.autoInstallUpdates))
-            updates.enqueue(app, settings.autoInstallUpdates);
+            updates.enqueue(app, settings.autoInstallUpdates, true);
 };
 if (settings.values[8] && deviceStatus.network == 1)
     ftp.update(deviceStatus);
@@ -946,11 +950,7 @@ auto changeSetting = [&](int direction) {
         else if (row == 18)
             updated.hideEmptyCategories = (updated.hideEmptyCategories + direction + 2) % 2;
         else {
-            // Установка без скачивания невозможна, поэтому режимов три: вручную, скачивать, устанавливать.
-            int mode = !updated.autoDownloadUpdates ? 0 : updated.autoInstallUpdates ? 2 : 1;
-            mode = (mode + direction + 3) % 3;
-            updated.autoDownloadUpdates = mode > 0;
-            updated.autoInstallUpdates = mode == 2;
+            setUpdateMode(updated, (updateMode(updated) + direction + updateModeCount) % updateModeCount);
         }
         if (!saveSettings(settingsPath, updated)) {
             announce("Could not save settings");

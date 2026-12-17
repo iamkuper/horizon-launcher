@@ -52,6 +52,8 @@ static std::string tr(const std::string &value) {
         {"Auto-update", "Автообновление"},
         {"Manually", "Вручную"},
         {"Download", "Скачивать"},
+        {"Download while charging", "Скачивать на зарядке"},
+        {"Download and install while charging", "Скачивать и устанавливать на зарядке"},
         {"Download and install", "Скачивать и устанавливать"},
         {"Show", "Показывать"},
         {"Hide", "Скрывать"},

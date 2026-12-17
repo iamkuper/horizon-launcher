@@ -7,7 +7,8 @@ static constexpr int menuRows = 16;
 struct Settings {
     int values[settingsCount] = {1, 0, 1, 1, 1, 2, 2, 0, 1, 1, 1, 0};
     int hideSystemApps = 0, ftpIdleTimeout = 5, fpsLimit = 1, hideEmptyCategories = 1,
-        autoDownloadUpdates = 0, autoInstallUpdates = 0, showHiddenApps = 0;
+        autoDownloadUpdates = 0, autoInstallUpdates = 0, autoUpdateOnCharge = 0,
+        showHiddenApps = 0;
 };
 // Выбирает один из двух поддерживаемых языков без диалога при первом запуске.
 static int systemDefaultLanguage() {
@@ -118,6 +119,8 @@ static Settings readSettings(const std::string &path) {
             result.autoDownloadUpdates = value;
         else if (key == "auto_install_updates" && value >= 0 && value < 2)
             result.autoInstallUpdates = value;
+        else if (key == "auto_update_on_charge" && value >= 0 && value < 2)
+            result.autoUpdateOnCharge = value;
         else if (key == "auto_update" && value >= 0 && value < 2) {
             result.autoDownloadUpdates = value;
             result.autoInstallUpdates = value;
@@ -145,7 +148,8 @@ static bool saveSettings(const std::string &path, const Settings &settings) {
           << "fps_limit " << settings.fpsLimit << '\n'
           << "hide_empty_categories " << settings.hideEmptyCategories << '\n'
           << "auto_download_updates " << settings.autoDownloadUpdates << '\n'
-          << "auto_install_updates " << settings.autoInstallUpdates << '\n';
+          << "auto_install_updates " << settings.autoInstallUpdates << '\n'
+          << "auto_update_on_charge " << settings.autoUpdateOnCharge << '\n';
         f.flush();
         if (!f) {
             f.close();
@@ -154,6 +158,21 @@ static bool saveSettings(const std::string &path, const Settings &settings) {
         }
     }
     return replaceWithBackup(path, temp);
+}
+// Режимы автообновления. Установка без скачивания невозможна, поэтому это одна настройка.
+static const char *updateModeNames[] = {"Manually", "Download", "Download while charging",
+                                        "Download and install",
+                                        "Download and install while charging"};
+static constexpr int updateModeCount = 5;
+static int updateMode(const Settings &settings) {
+    if (!settings.autoDownloadUpdates)
+        return 0;
+    return (settings.autoInstallUpdates ? 3 : 1) + (settings.autoUpdateOnCharge ? 1 : 0);
+}
+static void setUpdateMode(Settings &settings, int mode) {
+    settings.autoDownloadUpdates = mode > 0;
+    settings.autoInstallUpdates = mode >= 3;
+    settings.autoUpdateOnCharge = mode == 2 || mode == 4;
 }
 // Возвращает локализованное значение настройки.
 static std::string settingValue(const Settings &settings, int row) {
@@ -172,9 +191,7 @@ static std::string settingValue(const Settings &settings, int row) {
     if (row == 21)
         return appVersion;
     if (row == 27)
-        return tr(!settings.autoDownloadUpdates  ? "Manually"
-                  : settings.autoInstallUpdates ? "Download and install"
-                                                : "Download");
+        return tr(updateModeNames[updateMode(settings)]);
     if (row == 25)
         return tr(settings.showHiddenApps ? "Show" : "Hide");
     if (row == 24)

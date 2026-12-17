@@ -15,6 +15,7 @@ struct UpdateJob {
     int stage = 0;      // 0: VPK, 1: игровые данные, 2: приложение стоит, нужны только данные.
     int failures = 0;   // Временные сбои подряд.
     Uint32 retryAt = 0; // 0: задание можно начинать сразу.
+    bool automatic = false; // Поставлено автообновлением, а не пользователем.
 };
 struct UpdateProgress {
     std::string id, title;
@@ -191,6 +192,8 @@ struct UpdateService {
     bool pauseSaveFailed = false;
     std::atomic<bool> pauseRequested{false};
     std::atomic<bool> manualPauseRequested{false};
+    // Автоматические загрузки ждут зарядки.
+    std::atomic<bool> automaticHeld{false};
     std::string manualPauseId;
     // Загрузка, которую нужно не приостановить, а отменить.
     std::string cancelId;
@@ -316,7 +319,7 @@ struct UpdateService {
         f << job.id << '\t' << sanitizeField(job.title) << '\t' << job.url << '\t' << job.version
           << '\t' << job.packageId << '\t' << (job.autoInstall ? 1 : 0) << '\t' << job.gameUrl
           << '\t' << job.gamePath << '\t' << (job.storeInstall ? 1 : 0) << '\t' << job.stage
-          << '\n';
+          << '\t' << (job.automatic ? 1 : 0) << '\n';
         return f.str();
     }
     static bool parseJob(const std::string &line, UpdateJob &job) {
@@ -335,6 +338,7 @@ struct UpdateService {
             job.packageInstall = job.storeInstall;
             job.stage = c[9] == "1" ? 1 : c[9] == "2" ? 2 : 0;
         }
+        job.automatic = c.size() >= 11 && c[10] == "1";
         return true;
     }
     static bool writeState(const std::string &path, const std::string &content) {
@@ -741,7 +745,8 @@ struct UpdateService {
                                curl_off_t) -> int {
             auto *c = (DownloadCtx *)opaque;
             bool pause = c->self->pauseRequested.load(std::memory_order_relaxed) ||
-                         c->self->manualPauseRequested.load(std::memory_order_relaxed);
+                         c->self->manualPauseRequested.load(std::memory_order_relaxed) ||
+                         (c->job->automatic && c->self->automaticHeld.load());
             if (dltotal > 0) {
                 c->total = c->offset + (uint64_t)dltotal;
                 uint64_t received = c->offset + (uint64_t)std::max<curl_off_t>(0, dlnow);
@@ -856,7 +861,7 @@ struct UpdateService {
                 result == CURLE_COULDNT_RESOLVE_HOST || result == CURLE_COULDNT_CONNECT ||
                 result == CURLE_OPERATION_TIMEDOUT || result == CURLE_RECV_ERROR ||
                 result == CURLE_SEND_ERROR || result == CURLE_PARTIAL_FILE ||
-                result == CURLE_GOT_NOTHING || httpCode == 429 || httpCode >= 500;
+                result == CURLE_GOT_NOTHING || result == CURLE_ABORTED_BY_CALLBACK || httpCode == 429 || httpCode >= 500;
             if (!ctx.writeFailed && temporaryError && saveResumeState(job)) {
                 SDL_LockMutex(self->mutex);
                 self->downloadActive = false;
@@ -1161,6 +1166,16 @@ struct UpdateService {
                         SDL_UnlockMutex(self->mutex);
                         continue;
                     }
+                    if (downloadResult == -2 && job.automatic && self->automaticHeld) {
+                        // Скачанная часть остается на карте, на зарядке задание появится снова.
+                        self->activeJob = {};
+                        self->progress = {};
+                        removeResumeState();
+                        self->persistQueue();
+                        SDL_CondBroadcast(self->cond);
+                        SDL_UnlockMutex(self->mutex);
+                        continue;
+                    }
                     if (downloadResult == -2) {
                         self->scheduleRetry(job);
                         SDL_CondBroadcast(self->cond);
@@ -1315,6 +1330,19 @@ struct UpdateService {
         SDL_CondSignal(cond);
         SDL_UnlockMutex(mutex);
     }
+    // Убирает автоматические задания без зарядки. Активную загрузку прервет ее сетевой поток.
+    void holdAutomatic(bool hold) {
+        if (!mutex || automaticHeld.exchange(hold) == hold || !hold)
+            return;
+        SDL_LockMutex(mutex);
+        for (auto *jobs : {&restored, &queue})
+            jobs->erase(std::remove_if(jobs->begin(), jobs->end(),
+                                       [](const UpdateJob &job) { return job.automatic; }),
+                        jobs->end());
+        persistQueue();
+        SDL_CondBroadcast(cond);
+        SDL_UnlockMutex(mutex);
+    }
     bool isManuallyPaused(const std::string &id) {
         if (!mutex)
             return false;
@@ -1466,7 +1494,7 @@ struct UpdateService {
         return failed;
     }
     // Добавляет обновление приложения в очередь, учитывая режим автоматической установки.
-    bool enqueue(const App &a, bool autoInstall = true) {
+    bool enqueue(const App &a, bool autoInstall = true, bool automatic = false) {
         if (!hasAvailableUpdate(a) || !thread)
             return false;
         std::string cached = updateBase(a.id, a.latestVersion) + ".vpk";
@@ -1483,8 +1511,14 @@ struct UpdateService {
             SDL_UnlockMutex(mutex);
             return true;
         }
-        for (const auto &j : queue)
+        for (auto &j : queue)
             if (j.id == a.id) {
+                // Пользователь сам запросил обновление: зарядки оно больше не ждет.
+                if (!automatic && j.automatic) {
+                    j.automatic = false;
+                    j.autoInstall = j.autoInstall || autoInstall;
+                    persistQueue();
+                }
                 SDL_UnlockMutex(mutex);
                 return true;
             }
@@ -1492,6 +1526,7 @@ struct UpdateService {
             saveDeclined();
         queue.push_back({a.id, a.title, a.latestVpkUrl, a.latestVersion, a.id,
                          haveCached ? cached : "", autoInstall, false});
+        queue.back().automatic = automatic;
         persistQueue();
         SDL_CondSignal(cond);
         SDL_UnlockMutex(mutex);
