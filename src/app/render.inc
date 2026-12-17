@@ -924,6 +924,9 @@ if (oledOff) {
                     text(50, y + 10, settingName(row), 18);
                     std::string value = row == 24 ? formatSystemStorageLabel(storageInfo)
                                         : row == 21 ? selfUpdateLabel()
+                                        : row == 30 ? tr(pluginCheck.thread && !pluginCheck.done.load() ? "Checking..."
+                                                         : pluginCheck.state.load() > PluginSetup::absent
+                                                             ? "Installed" : "Not installed")
                                                   : settingValue(settings, row);
                     text(910 - textWidth(value, 16), y + 12, value, 16, {205, 224, 240, 230});
                 }
@@ -973,6 +976,32 @@ if (oledOff) {
         text(325, 326, russianUi ? "Удалить" : "Delete", 16, {245, 249, 252, 255});
         buttonIcon(4, 480, 326, 18);
         text(505, 326, russianUi ? "Отмена" : "Cancel", 16, {245, 249, 252, 255});
+    }
+
+    if (pluginDialog != PluginDialog::none) {
+        const bool offer = pluginDialog == PluginDialog::offer, restart = pluginDialog == PluginDialog::restart;
+        rect(0, 0, screenWidth, screenHeight, {0, 0, 0, 170});
+        roundRect(225, 110, 510, 260, 14, {18, 29, 40, 255});
+        text(250, 130,
+             offer     ? tr("Install the Horizon plugins?")
+             : restart ? (russianUi ? "Перезагрузить приставку?" : "Restart the console?")
+                       : (russianUi ? "Удалить плагины Horizon?" : "Remove the Horizon plugins?"),
+             23, {245, 249, 252, 255}, true);
+        wrappedText(250, 172,
+                    offer     ? pluginOfferText(pluginRival)
+                    : restart ? (russianUi ? "Изменения плагинов вступят в силу после перезагрузки. Загрузки продолжатся."
+                                           : "Plugin changes take effect after a restart. Downloads will continue.")
+                              : (russianUi ? "Меню в игре, возврат в Horizon, загрузки во время игры и запуск при включении перестанут работать."
+                                           : "The in-game menu, return to Horizon, downloads while playing and start with the console will stop working."),
+                    15, 460, 7, {190, 207, 220, 230});
+        buttonIcon(1, 275, 331, 18);
+        text(300, 331,
+             offer     ? (russianUi ? "Установить" : "Install")
+             : restart ? (russianUi ? "Перезагрузить" : "Restart")
+                       : (russianUi ? "Удалить" : "Remove"),
+             16, {245, 249, 252, 255});
+        buttonIcon(4, 500, 331, 18);
+        text(525, 331, restart ? (russianUi ? "Позже" : "Later") : tr("Not now"), 16, {245, 249, 252, 255});
     }
 
     // Уведомление временно занимает место плашки.

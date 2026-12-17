@@ -9,6 +9,26 @@ if (firstUiPresentLogged && !startupCoversQueued) {
     startupCoversQueued = true;
     queueVisibleCovers();
 }
+#ifdef __vita__
+// Плагины проверяем после первого кадра, чтобы не задерживать запуск.
+if (firstUiPresentLogged && !pluginCheck.thread && !pluginCheck.done.load())
+    pluginCheck.thread = SDL_CreateThread(PluginCheck::run, "plugins", &pluginCheck);
+if (pluginCheck.thread && pluginCheck.done.load()) {
+    // Окно ждет, пока библиотека открыта и поверх нее ничего нет.
+    const bool ask = pluginCheck.available && pluginCheck.state.load() == PluginSetup::absent && !pluginsDeclined();
+    if (pluginCheck.result != PluginSetup::done)
+        announce(pluginErrorText(pluginCheck.result));
+    if (!(ask || pluginCheck.updated))
+        pluginCheck.close();
+    else if (!settingsOpen && !storeOpen && !downloadsOpen && !configureOpen && !renameOpen && !categoryPicker &&
+             !uninstallConfirm && cancelConfirmId.empty() && !exitRequested && !restartRequested) {
+        pluginRival = pluginCheck.rival;
+        pluginDialog = ask ? PluginDialog::offer : PluginDialog::restart;
+        pluginCheck.close();
+        redraw = true;
+    }
+}
+#endif
 if (firstUiPresentLogged && psvitaAliveCheckRequested && !psvitaAliveSyncRunning) {
     psvitaAliveCheckRequested = false;
     if (psvitaAliveNeedsRefresh(apps, psvitaAlivePath)) {
@@ -644,7 +664,7 @@ if (pad) {
     stickY = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
 }
 #endif
-int context = appListActive() ? 3 : downloadsOpen || settingsOpen || categoryPicker || configureOpen || uninstallConfirm || !cancelConfirmId.empty() || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
+int context = appListActive() ? 3 : downloadsOpen || settingsOpen || categoryPicker || configureOpen || uninstallConfirm || pluginDialog != PluginDialog::none || !cancelConfirmId.empty() || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
                   ? 0
                   : (storeOpen ? 2 : 1);
 int direction = 0;

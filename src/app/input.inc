@@ -192,7 +192,7 @@ auto handleSettingsEvent = [&](const SDL_Event &e, bool &redraw) {
                 settingsChoice = item;
                 int row = selectedSetting();
                 if (row == 12 || row == 13 || row == 28 || row == 14 || row == 19 || row == 20 || row == 21 ||
-                    row == 22 || row == 23 || row == 25 || row == 26 || row == 27 || row == 29)
+                    row == 22 || row == 23 || row == 25 || row == 26 || row == 27 || row == 29 || row == 30)
                     changeSetting(1);
             }
         }
@@ -775,6 +775,7 @@ auto opensDownloads = [&](const SDL_Event &e) {
 // Закрывает все экраны и показывает начальную категорию библиотеки. Загрузки и удаление продолжаются.
 auto goHome = [&]() {
     cancelConfirmId.clear();
+    pluginDialog = PluginDialog::none;
     uninstallConfirm = fullResetConfirm = downloadsOpen = configureOpen = false;
     aboutOpen = transferOpen = categoryPicker = false;
     if (renameOpen)
@@ -875,6 +876,8 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
         lastInput = SDL_GetTicks();
     if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_HOME)
         goHome();
+    else if (pluginDialog != PluginDialog::none)
+        handleConfirmEvent(e, confirmPluginDialog, closePluginDialog);
     else if (!cancelConfirmId.empty())
         handleConfirmEvent(e, confirmCancelDownload, [&] { cancelConfirmId.clear(); });
     else if (uninstallConfirm)

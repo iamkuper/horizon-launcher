@@ -288,6 +288,9 @@ enum class ConfigureItem { category, rename, hide, uninstall };
 std::vector<ConfigureItem> configureItems;
 constexpr int configureRowsY = 138, configureRowStep = 44;
 bool uninstallConfirm = false;
+enum class PluginDialog { none, offer, restart, remove };
+PluginDialog pluginDialog = previewPluginDialog ? (PluginDialog)previewPluginDialog : PluginDialog::none;
+bool pluginRestart = false, pluginRival = previewPluginDialog > 0;
 Uint32 renameStarted = 0;
 std::string configureId, renameDraft;
 std::shared_ptr<AppSizeJob> configureSize;
@@ -463,7 +466,7 @@ bool transferOpen = false;
 auto downloadsAvailable = [&]() {
     return !downloadsOpen && !configureOpen && !renameOpen && !uninstallConfirm &&
            !fullResetConfirm && !categoryPicker && !aboutOpen && !storeIntroPhase &&
-           !storeKeyboardOpen && cancelConfirmId.empty();
+           !storeKeyboardOpen && cancelConfirmId.empty() && pluginDialog == PluginDialog::none;
 };
 auto downloadPlate = [&]() {
     DownloadPlate plate;
@@ -1071,6 +1074,93 @@ auto applyStartAtBoot = [&]() {
 #endif
 };
 applyStartAtBoot();
+// Можно ли сейчас закрыть Horizon. Останавливает загрузки, они продолжатся при следующем запуске.
+auto prepareExit = [&]() {
+    ftp.sample();
+    if (ftp.uploading || webTransfer.receiving) {
+        announce(webTransfer.receiving ? "Wait for background transfers" : "Wait for FTP transfer");
+        return false;
+    }
+    if (uninstaller.running()) {
+        announce("Wait for deletion to finish");
+        return false;
+    }
+    // Установку прерывать нельзя, а загрузка сохранит состояние и продолжится после перезапуска.
+    if (!updates.pauseForLaunch()) {
+        updates.resumeAfterLaunchFailure();
+        announce("Wait for update to finish");
+        return false;
+    }
+    return true;
+};
+
+// Плагины. Проверку файлов ведет отдельный поток, окна показывает и закрывает основной.
+struct PluginCheck {
+    SDL_Thread *thread = nullptr;
+    std::atomic<int> state{-1}; // PluginSetup::State, -1 пока неизвестно.
+    std::atomic<bool> done{false};
+    bool rival = false, updated = false, available = false;
+    PluginSetup::Result result = PluginSetup::done;
+    static int run(void *raw) {
+        auto &self = *(PluginCheck *)raw;
+        PluginSetup setup;
+        self.available = setup.available();
+        self.rival = setup.rivalActive();
+        int state = setup.state();
+        // Плагины уже стоят, а Horizon новее: меняем их без вопросов.
+        if (self.available && state == PluginSetup::outdated) {
+            self.result = setup.install();
+            if (self.result == PluginSetup::done) {
+                self.updated = true;
+                state = PluginSetup::current;
+            }
+        }
+        self.state.store(state);
+        self.done.store(true);
+        SDL_Event event{};
+        event.type = SDL_USEREVENT;
+        SDL_PushEvent(&event); // Будит основной цикл, если он спит.
+        return 0;
+    }
+    void close() {
+        if (thread)
+            SDL_WaitThread(thread, nullptr);
+        thread = nullptr;
+    }
+    ~PluginCheck() { close(); }
+} pluginCheck;
+auto confirmPluginDialog = [&]() {
+    const PluginDialog dialog = pluginDialog;
+    pluginDialog = PluginDialog::none;
+    if (dialog == PluginDialog::restart) {
+        if (!prepareExit())
+            return;
+        pluginRestart = exitRequested = true;
+        announce("Restarting the console...");
+        return;
+    }
+    const PluginSetup setup;
+    const bool adding = dialog == PluginDialog::offer;
+    const PluginSetup::Result result = adding ? setup.install() : setup.remove();
+    startupMark(adding ? "plugins.install" : "plugins.remove", std::to_string((int)result).c_str());
+    if (result != PluginSetup::done) {
+        announce(pluginErrorText(result));
+        return;
+    }
+    pluginCheck.state.store(adding ? PluginSetup::current : PluginSetup::absent);
+    setPluginsDeclined(!adding);
+    if (!adding && settings.startAtBoot) {
+        settings.startAtBoot = 0;
+        applyStartAtBoot();
+        saveSettings(settingsPath, settings);
+    }
+    pluginDialog = PluginDialog::restart;
+};
+auto closePluginDialog = [&]() {
+    if (pluginDialog == PluginDialog::offer)
+        setPluginsDeclined(true);
+    pluginDialog = PluginDialog::none;
+};
 auto changeSetting = [&](int direction) {
     int row = selectedSetting();
     if (row >= 0 && row < settingsCount) {
@@ -1166,11 +1256,21 @@ auto changeSetting = [&](int direction) {
             metaSync.request(metaCachePath, apps);
         }
         lastInput = SDL_GetTicks();
+    } else if (row == 30) {
+        if (pluginCheck.thread && !pluginCheck.done.load())
+            return;
+        if (pluginCheck.state.load() > PluginSetup::absent)
+            pluginDialog = PluginDialog::remove;
+        else if (pluginCheck.available) {
+            pluginRival = PluginSetup().rivalActive();
+            pluginDialog = PluginDialog::offer;
+        } else
+            announce("Plugins are missing in this build");
     } else if (row == 29) {
 #ifdef __vita__
         // Без плагинов запускать Horizon некому.
-        if (!settings.startAtBoot && !homePlugin) {
-            announce(tr("The Horizon Return plugin is required"));
+        if (!settings.startAtBoot && !homePlugin && pluginCheck.state.load() != PluginSetup::current) {
+            announce(tr("Install the Horizon plugins first"));
             return;
         }
 #endif
@@ -1241,21 +1341,8 @@ auto changeSetting = [&](int direction) {
         installSelfUpdate();
         lastInput = SDL_GetTicks();
     } else if (row == 13 || row == 28) {
-        ftp.sample();
-        if (ftp.uploading || webTransfer.receiving) {
-            announce(webTransfer.receiving ? "Wait for background transfers" : "Wait for FTP transfer");
+        if (!prepareExit())
             return;
-        }
-        if (uninstaller.running()) {
-            announce("Wait for deletion to finish");
-            return;
-        }
-        // Установку прерывать нельзя, а загрузка сохранит состояние и продолжится после перезапуска.
-        if (!updates.pauseForLaunch()) {
-            updates.resumeAfterLaunchFailure();
-            announce("Wait for update to finish");
-            return;
-        }
         if (row == 28) {
             // Обычное завершение: сообщение на экран, затем остановка потоков, сети и графики.
             // Загрузки продолжит плагин, метки возврата нет, поэтому LiveArea останется открытой.

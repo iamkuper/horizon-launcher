@@ -102,6 +102,8 @@ extern "C" {
 #include "modules/updates.h"
 #include "modules/selfUpdate.h"
 #include "modules/updaterSetup.h"
+#include "modules/plugins.h"
+#include "modules/pluginTexts.h"
 #include "modules/uninstall.h"
 #include "modules/appList.h"
 #include "modules/library.h"

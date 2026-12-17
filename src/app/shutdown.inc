@@ -14,6 +14,7 @@ selfUpdateCheck.close();
 updaterSetup.close();
 uninstaller.finish();
 appSizes.close();
+pluginCheck.close();
 trophyLoader.close();
 updates.close();
 metaSync.close();
@@ -107,6 +108,10 @@ auto restartProcess = [&]() {
 #ifdef __vita__
 // Все уже закрыто и записано, поэтому процесс завершаем сразу.
 if (exitRequested) {
+    if (pluginRestart) {
+        traceAppTransition("console.restart");
+        restartConsole(pluginCheck.state.load() == PluginSetup::current);
+    }
     traceAppTransition("launcher.exit", "livearea");
     sceKernelExitProcess(0);
 }

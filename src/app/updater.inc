@@ -1,7 +1,7 @@
 // Horizon Updater: скачивает новую версию Horizon, ставит ее и возвращает в лаунчер.
 // Собирается из тех же модулей с флагом HORIZON_UPDATER.
 
-enum class UpdateStage { checking, downloading, verifying, installing, finished, latest, skipped, failed };
+enum class UpdateStage { checking, downloading, verifying, installing, asking, plugins, restarting, finished, latest, skipped, failed };
 
 // Возвращает в Horizon. Вызываем при любом исходе, даже если сам Updater не смог открыться.
 static int returnToHorizon() {
@@ -20,6 +20,8 @@ struct UpdaterWork {
     UpdateStage stage = UpdateStage::checking;
     std::string version, error;
     uint64_t received = 0, total = 0;
+    std::atomic<int> answer{0}; // Ответ на вопрос о плагинах: 1 установить, -1 не сейчас.
+    std::atomic<bool> restart{false}, rival{false};
 
     void show(UpdateStage next, const char *reason = "") {
         std::lock_guard<std::mutex> lock(mutex);
@@ -27,13 +29,54 @@ struct UpdaterWork {
         error = reason;
 #ifdef __vita__
         static const char *names[] = {"checking", "downloading", "verifying", "installing",
-                                      "finished", "latest", "skipped", "failed"};
+                                      "asking", "plugins", "restarting", "finished", "latest", "skipped", "failed"};
         if (FILE *f = std::fopen("ux0:data/Horizon/updater.log", "a")) {
             std::fprintf(f, "%lld %s %s %s\n", (long long)time(nullptr), names[(int)next],
                          version.c_str(), reason);
             std::fclose(f);
         }
 #endif
+    }
+    // Ждет ответа минуту. Без ответа возвращаемся, и вопрос задаст сам Horizon.
+    int ask(bool hasRival) {
+        rival.store(hasRival);
+        answer.store(0);
+        show(UpdateStage::asking);
+        for (int i = 0; i < 600 && !answer.load() && !appClosing.load(); ++i)
+            SDL_Delay(100);
+        return answer.load();
+    }
+    // Плагины лежат внутри Updater и относятся к той же версии, что и Horizon.
+    void finish(UpdateStage end) {
+#ifdef __vita__
+        const PluginSetup setup;
+        const PluginSetup::State state = setup.state();
+        if (setup.available() && state != PluginSetup::current &&
+            (state == PluginSetup::outdated || !pluginsDeclined())) {
+            const int wanted = state == PluginSetup::outdated ? 1 : ask(setup.rivalActive());
+            if (wanted < 0)
+                setPluginsDeclined(true);
+            if (wanted > 0 && !appClosing.load()) {
+                show(UpdateStage::plugins);
+                const PluginSetup::Result result = setup.install();
+                if (result == PluginSetup::done) {
+                    setPluginsDeclined(false);
+                    restart.store(true);
+                    return show(UpdateStage::restarting);
+                }
+                // Horizon уже обновлен. Он повторит установку плагинов и сообщит об ошибке.
+                show(UpdateStage::plugins, pluginErrorText(result));
+            }
+        }
+#else
+        if (std::getenv("HORIZON_UPDATER_PLUGINS") && ask(true) > 0) {
+            show(UpdateStage::plugins);
+            SDL_Delay(800);
+            restart.store(true);
+            return show(UpdateStage::restarting);
+        }
+#endif
+        show(end);
     }
 #ifdef __vita__
     // 1: файл готов, 0: ошибка сети или отмена, -1: карта памяти не приняла данные.
@@ -140,7 +183,7 @@ struct UpdaterWork {
             version = release.version;
         }
         if (!installed.empty() && !latest.empty() && installed >= latest)
-            return show(UpdateStage::latest);
+            return finish(UpdateStage::latest);
 
         const std::string base = UpdateService::root() + "/horizon-" + release.version,
                           vpk = base + ".self.part";
@@ -179,7 +222,7 @@ struct UpdaterWork {
         if (!ok)
             return show(UpdateStage::failed, "Could not install the update");
         std::remove(vpk.c_str());
-        show(UpdateStage::finished);
+        finish(UpdateStage::finished);
     }
 #else
     // На Mac показываем ход обновления без сети и установки.
@@ -201,7 +244,7 @@ struct UpdaterWork {
         SDL_Delay(1200);
         if (std::getenv("HORIZON_UPDATER_FAIL"))
             return show(UpdateStage::failed, "Could not install the update");
-        show(UpdateStage::finished);
+        finish(UpdateStage::finished);
     }
 #endif
     static int run(void *raw) {
@@ -336,7 +379,11 @@ int main(int argc, char **argv) {
         }
         const bool failed = stage == UpdateStage::failed,
                    skipped = stage == UpdateStage::skipped,
-                   ended = stage == UpdateStage::finished || stage == UpdateStage::latest;
+                   ended = stage == UpdateStage::finished || stage == UpdateStage::latest ||
+                           stage == UpdateStage::restarting,
+                   asking = stage == UpdateStage::asking;
+        if (asking && (confirm || back))
+            work.answer.store(confirm ? 1 : -1);
         if (failed && confirm && work.done.load()) {
             shown = 0;
             work.start();
@@ -347,7 +394,7 @@ int main(int argc, char **argv) {
         // Обновить сейчас нельзя: показываем причину и возвращаемся сами.
         if (ended || skipped) {
             if (!leaveAt)
-                leaveAt = SDL_GetTicks() + 1500;
+                leaveAt = SDL_GetTicks() + (stage == UpdateStage::restarting ? 3000 : 1500);
             if (SDL_TICKS_PASSED(SDL_GetTicks(), leaveAt))
                 quit = true;
         }
@@ -357,7 +404,8 @@ int main(int argc, char **argv) {
         const float target = stage == UpdateStage::checking      ? 0.f
                              : stage == UpdateStage::downloading ? loaded * .8f
                              : stage == UpdateStage::verifying   ? .85f
-                             : stage == UpdateStage::installing  ? .95f
+                             : stage == UpdateStage::installing  ? .9f
+                             : asking || stage == UpdateStage::plugins ? .95f
                              : ended                             ? 1.f
                                                                  : shown;
         shown += (target - shown) * .15f;
@@ -373,6 +421,9 @@ int main(int argc, char **argv) {
             break;
         case UpdateStage::verifying: status = tr("Verifying and unpacking"); break;
         case UpdateStage::installing: status = tr("Installing. Do not turn off the console"); break;
+        case UpdateStage::asking: break;
+        case UpdateStage::plugins: status = tr("Updating the plugins"); break;
+        case UpdateStage::restarting: status = tr("Plugins are ready. Restarting the console"); break;
         case UpdateStage::finished: status = tr("Done. Returning to Horizon"); break;
         case UpdateStage::latest: status = tr("The latest version is already installed"); break;
         case UpdateStage::skipped:
@@ -392,8 +443,14 @@ int main(int argc, char **argv) {
             SDL_Rect box{(screenWidth - 128) / 2, 92, 128, 128};
             SDL_RenderCopy(renderer, icon, nullptr, &box);
         }
+        if (asking) {
+            const std::string question = tr("Install the Horizon plugins?");
+            text((screenWidth - textWidth(question, 24)) / 2, 278, question, 24);
+            wrappedText(180, 326, pluginOfferText(work.rival.load()), 17, 600, 6, {205, 224, 240, 235});
+        }
         const int barX = 160, barW = screenWidth - 2 * barX, barY = 330;
         text((screenWidth - textWidth(title, 28)) / 2, 228, title, 28);
+        if (!asking) {
         text(barX, barY - 36, status, 18,
              failed ? SDL_Color{255, 170, 150, 255} : SDL_Color{205, 224, 240, 235});
         if (!failed) {
@@ -404,6 +461,7 @@ int main(int argc, char **argv) {
         if (shown * barW >= 10)
             roundRect(barX, barY, (int)(shown * barW), 10, 5,
                       failed ? SDL_Color{190, 110, 95, 255} : SDL_Color{92, 178, 240, 255});
+        }
         auto hint = [&](int id, int x, const std::string &label) {
             buttonIcon(id, x, 501, 18, 220);
             text(x + 25, 510 - (int)std::round(32.f * 15 / 58.f), label, 15, {230, 238, 244, 220});
@@ -411,6 +469,8 @@ int main(int argc, char **argv) {
         };
         if (failed)
             hint(4, hint(0, 50, tr("Try again")), tr("Return to Horizon"));
+        if (asking)
+            hint(4, hint(0, 50, russianUi ? "Установить" : "Install"), tr("Not now"));
         if (frames > 0 && --frames == 0 && !shot.empty()) {
             SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormat(0, screenWidth, screenHeight, 32,
                                                                   SDL_PIXELFORMAT_ARGB8888);
@@ -442,5 +502,8 @@ int main(int argc, char **argv) {
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();
+    // Плагины начинают работать после перезагрузки, она же откроет новый Horizon.
+    if (work.restart.load())
+        restartConsole(true);
     return returnToHorizon();
 }

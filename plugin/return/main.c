@@ -27,6 +27,7 @@
 #define MARK FOLDER "/return.txt"           // Title ID игры, пишет Horizon.
 #define MENU FOLDER "/menu.bin"             // Картинки меню, пишет Horizon.
 #define BOOT FOLDER "/start_at_boot"        // Файл создает Horizon: запуск вместе с приставкой.
+#define ONCE FOLDER "/start_once"           // Открыть Horizon после перезагрузки, один раз.
 #define OFF FOLDER "/return.off"            // Файл отключает плагин.
 #define STARTING FOLDER "/return.starting"  // Есть, пока запуск не признан удачным.
 #define LOG FOLDER "/return.log"
@@ -275,7 +276,8 @@ static int work(SceSize size, void *data) {
     (void)data;
     const unsigned started = ticks();
     // Horizon откроется сам: звуки LiveArea до этого не нужны.
-    const int quiet = exists(BOOT) && coverLoaded() && horizonLinked((const void *)horizonQuiet);
+    const int once = sceIoRemove(ONCE) >= 0, starting = once || exists(BOOT);
+    const int quiet = starting && coverLoaded() && horizonLinked((const void *)horizonQuiet);
     if (quiet)
         note("quiet", horizonQuiet(40000));
     // Пока приставка загружается, кнопку ловим здесь: в module_start она может еще не читаться.
@@ -296,7 +298,7 @@ static int work(SceSize size, void *data) {
     ReturnLogic logic;
     sceClibMemset(&logic, 0, sizeof logic);
     int stable = 0;
-    BootLogic boot = {0, !exists(BOOT), 0};
+    BootLogic boot = {0, !starting, 0};
     const int cover = coverLoaded();
     note("cover module", cover);
     const int home = cover && horizonLinked((const void *)horizonHomeListen);
@@ -401,7 +403,7 @@ int module_start(SceSize size, const void *data) {
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     sceIoMkdir(FOLDER, 0777);
-    writeFile(LOG, "Horizon Return 11\n", SCE_O_TRUNC);
+    writeFile(LOG, "Horizon Return 12\n", SCE_O_TRUNC);
     writeFile(STARTING, "1", SCE_O_TRUNC);
     // Без защитного файла не работаем.
     if (!exists(STARTING))
