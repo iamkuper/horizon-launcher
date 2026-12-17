@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 export VITASDK="$PWD/../prototype/third_party/vita/vitasdk"
 export PATH="$VITASDK/bin:$PATH"
-# 0.8.7 -> 00.87
+# 0.8.8 -> 00.88
 APP_VER=$(sed -n 's/^#define HORIZON_VERSION "\([0-9]\)\.\([0-9]\)\.\([0-9]\)"$/0\1.\2\3/p' src/modules/common.h)
 test -n "$APP_VER"
 mkdir -p build_vita
