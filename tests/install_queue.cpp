@@ -91,6 +91,10 @@ static void testArchives() {
     CHECK(!zipExtractAll("corrupt.zip", "corrupt"));
     CHECK(!zipReadEntry("corrupt.zip", "eboot.bin", bytes));
     CHECK(!zipExtractAll("escape.zip", "escape"));
+    CHECK(zipExtractAll("zip64.zip", "zip64"));
+    CHECK(slurp("zip64/a.bin").size() == 300000 && slurp("zip64/dir/b.bin") == "second");
+    CHECK(zipReadEntry("huge.zip", "last.bin", bytes) &&
+          std::string(bytes.begin(), bytes.end()) == "beyond");
     for (int i = 0; i < 400; ++i)
         if (!zipExtractAll("zero" + std::to_string(i) + ".zip", "zero")) {
             CHECK(!"valid compressible archive rejected");

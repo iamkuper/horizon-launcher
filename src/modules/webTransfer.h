@@ -202,10 +202,9 @@ struct WebTransfer {
     std::string receiveFile(int fd, const Request &request, const std::string &name, uint64_t total) {
         makeDirectories(directory());
         const std::string target = directory() + "/" + name, part = target + ".part";
-        FILE *file = std::fopen(part.c_str(), "wb");
-        if (!file)
+        BigFile file;
+        if (!file.open(part, BigFile::writing))
             return "io";
-        std::setvbuf(file, nullptr, _IONBF, 0);
         std::vector<char> buffer(256 * 1024);
         uint64_t received = 0;
         size_t used = (size_t)std::min<uint64_t>(request.rest.size(), total);
@@ -214,7 +213,7 @@ struct WebTransfer {
         for (;;) {
             // Пишем крупными блоками: мелкие записи на карту памяти заметно медленнее.
             if (used == buffer.size() || received + used == total) {
-                if (std::fwrite(buffer.data(), 1, used, file) != used) {
+                if (!file.write(buffer.data(), used)) {
                     problem = "io";
                     break;
                 }
@@ -238,7 +237,7 @@ struct WebTransfer {
             }
             used += (size_t)count;
         }
-        if (std::fclose(file) != 0 && problem.empty())
+        if (!file.close() && problem.empty())
             problem = "io";
         Package package;
         if (problem.empty()) {

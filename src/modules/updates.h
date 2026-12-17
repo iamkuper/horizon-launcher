@@ -702,7 +702,7 @@ struct UpdateService {
             return 0;
         struct DownloadCtx {
             UpdateService *self;
-            FILE *out;
+            BigFile *out;
             const UpdateJob *job;
             uint64_t offset, received, total;
             bool writeFailed;
@@ -715,8 +715,8 @@ struct UpdateService {
                 if (checkpointWritten && (Uint32)(now - lastCheckpoint) < 500u)
                     return;
                 // Задание за время загрузки не меняется, поэтому записываем его один раз.
-                // Позицию докачки дает размер файла, его буфер сбрасываем регулярно.
-                if (std::fflush(out) == 0 && (checkpointWritten || saveResumeState(*job))) {
+                // Позицию докачки дает размер файла.
+                if (checkpointWritten || saveResumeState(*job)) {
                     checkpointWritten = true;
                     lastCheckpoint = now;
                 }
@@ -732,7 +732,7 @@ struct UpdateService {
             if (size && count > SIZE_MAX / size)
                 return 0;
             size_t n = size * count;
-            if (std::fwrite(data, 1, n, c->out) != n) {
+            if (!c->out->write(data, n)) {
                 c->writeFailed = true;
                 return 0;
             }
@@ -776,20 +776,18 @@ struct UpdateService {
             uint64_t offset = attempt ? 0 : initialOffset;
             if (attempt)
                 std::remove(path.c_str());
-            FILE *out = std::fopen(path.c_str(), offset ? "ab" : "wb");
-            if (!out)
+            BigFile out;
+            if (!out.open(path, offset ? BigFile::appending : BigFile::writing))
                 break;
-            DownloadCtx ctx{self, out, &job, offset, offset, 0, false};
+            DownloadCtx ctx{self, &out, &job, offset, offset, 0, false};
             CURL *curl = curl_easy_init();
             if (!curl) {
-                std::fclose(out);
                 break;
             }
             std::vector<char> caBundle;
             if (!setCurlCaBundle(curl, caBundle)) {
                 startupMark("update.ca_bundle.failed", job.id.c_str());
                 curl_easy_cleanup(curl);
-                std::fclose(out);
                 break;
             }
             curl_easy_setopt(curl, CURLOPT_URL, job.url.c_str());
@@ -813,7 +811,6 @@ struct UpdateService {
                 progressFnResult != CURLE_OK) {
                 startupMark("update.callback.setup_failed", job.id.c_str());
                 curl_easy_cleanup(curl);
-                std::fclose(out);
                 break;
             }
             if (offset)
@@ -828,9 +825,8 @@ struct UpdateService {
             SDL_LockMutex(self->mutex);
             bool paused = self->pauseRequested || self->manualPauseRequested;
             SDL_UnlockMutex(self->mutex);
-            if (std::fflush(out) != 0)
+            if (!out.close())
                 ctx.writeFailed = true;
-            std::fclose(out);
             char detail[224];
             std::snprintf(
                 detail, sizeof(detail),

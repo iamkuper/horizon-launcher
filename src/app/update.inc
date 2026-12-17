@@ -908,7 +908,15 @@ if (updates.takeCompleted(updateResults)) {
                 removeInstalledArchive(card.packagePath);
                 pendingInstalledTitleId = card.packageTitleId;
                 showNewInstall(pendingInstalledTitleId);
-                storeVersions.record(card.packageTitleId, card.packageVersion);
+                // Повторная распаковка данных не меняет само приложение: если его уже
+                // обновили, старая версия из задания снова вызвала бы обновление.
+                const bool updatedSince =
+                    std::any_of(apps.begin(), apps.end(), [&](const App &a) {
+                        return !a.isVpk && a.id == card.packageTitleId &&
+                               versionIsNewer(a.version, card.packageVersion);
+                    });
+                if (!updatedSince)
+                    storeVersions.record(card.packageTitleId, card.packageVersion);
                 if (touchActivity(launchHistory, card.packageTitleId)) {
                     activityUpdated = true;
                     saveHistory(historyPath, launchHistory);

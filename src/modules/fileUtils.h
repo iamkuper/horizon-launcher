@@ -45,6 +45,169 @@ static uint32_t u32(const std::vector<uint8_t> &v, size_t p) {
            (uint32_t(v[p + 3]) << 24);
 }
 
+// Файл с 64-битными позициями. На Vita std::ifstream и fseek считают их в 32 битах
+// и ломаются на файлах больше 2 ГБ, а игровые данные бывают и по 8 ГБ.
+struct BigFile {
+    enum Mode { reading, writing, appending };
+#ifdef __vita__
+    SceUID fd = -1;
+    bool open(const std::string &path, Mode mode) {
+        close();
+        fd = sceIoOpen(path.c_str(),
+                       mode == reading ? SCE_O_RDONLY
+                                       : SCE_O_WRONLY | SCE_O_CREAT |
+                                             (mode == writing ? SCE_O_TRUNC : SCE_O_APPEND),
+                       0777);
+        return fd >= 0;
+    }
+    bool isOpen() const { return fd >= 0; }
+    uint64_t size() {
+        const SceOff end = sceIoLseek(fd, 0, SCE_SEEK_END);
+        return end > 0 ? (uint64_t)end : 0;
+    }
+    bool seek(uint64_t position) {
+        return sceIoLseek(fd, (SceOff)position, SCE_SEEK_SET) == (SceOff)position;
+    }
+    bool read(void *data, size_t count) {
+        for (size_t done = 0; done < count;) {
+            const int part = sceIoRead(fd, (char *)data + done, count - done);
+            if (part <= 0)
+                return false;
+            done += (size_t)part;
+        }
+        return true;
+    }
+    bool write(const void *data, size_t count) {
+        for (size_t done = 0; done < count;) {
+            const int part = sceIoWrite(fd, (const char *)data + done, count - done);
+            if (part <= 0)
+                return false;
+            done += (size_t)part;
+        }
+        return true;
+    }
+    bool close() {
+        const bool ok = fd < 0 || sceIoClose(fd) >= 0;
+        fd = -1;
+        return ok;
+    }
+#else
+    FILE *file = nullptr;
+    bool open(const std::string &path, Mode mode) {
+        close();
+        file = std::fopen(path.c_str(), mode == reading ? "rb" : mode == writing ? "wb" : "ab");
+        return file != nullptr;
+    }
+    bool isOpen() const { return file != nullptr; }
+    uint64_t size() {
+        fseeko(file, 0, SEEK_END);
+        const off_t end = ftello(file);
+        return end > 0 ? (uint64_t)end : 0;
+    }
+    bool seek(uint64_t position) { return fseeko(file, (off_t)position, SEEK_SET) == 0; }
+    bool read(void *data, size_t count) { return std::fread(data, 1, count, file) == count; }
+    bool write(const void *data, size_t count) { return std::fwrite(data, 1, count, file) == count; }
+    bool close() {
+        const bool ok = !file || std::fclose(file) == 0;
+        file = nullptr;
+        return ok;
+    }
+#endif
+    BigFile() = default;
+    BigFile(const BigFile &) = delete;
+    BigFile &operator=(const BigFile &) = delete;
+    ~BigFile() { close(); }
+};
+
+static uint64_t u64(const std::vector<uint8_t> &v, size_t p) {
+    return (uint64_t)u32(v, p) | (uint64_t)u32(v, p + 4) << 32;
+}
+// Читает оглавление архива, в том числе ZIP64.
+static bool zipDirectory(BigFile &file, uint64_t length, std::vector<uint8_t> &directory) {
+    if (length < 22)
+        return false;
+    const size_t tailSize = (size_t)std::min<uint64_t>(length, 65557 + 20);
+    const uint64_t tailStart = length - tailSize;
+    std::vector<uint8_t> tail(tailSize);
+    if (!file.seek(tailStart) || !file.read(tail.data(), tailSize))
+        return false;
+    size_t end = tailSize;
+    for (size_t p = tailSize - 22;; --p) {
+        if (u32(tail, p) == 0x06054b50u && p + 22u + u16(tail, p + 20) == tailSize) {
+            end = p;
+            break;
+        }
+        if (!p)
+            break;
+    }
+    if (end == tailSize)
+        return false;
+    uint64_t size = u32(tail, end + 12), offset = u32(tail, end + 16);
+    if (end >= 20 && u32(tail, end - 20) == 0x07064b50u) {
+        const uint64_t record = u64(tail, end - 12);
+        std::vector<uint8_t> data(56);
+        if (record > length || length - record < data.size() || !file.seek(record) ||
+            !file.read(data.data(), data.size()) || u32(data, 0) != 0x06064b50u)
+            return false;
+        size = u64(data, 40);
+        offset = u64(data, 48);
+    }
+    if (size > 32 * 1024 * 1024u || offset > length || size > length - offset)
+        return false;
+    directory.resize((size_t)size);
+    return file.seek(offset) && file.read(directory.data(), directory.size());
+}
+struct ZipEntry {
+    std::string name;
+    uint16_t flags = 0, method = 0;
+    uint32_t crc = 0, attributes = 0;
+    uint64_t packed = 0, raw = 0, local = 0;
+    // Разбирает запись оглавления и переходит к следующей.
+    bool parse(const std::vector<uint8_t> &cd, size_t &p) {
+        if (p + 46 > cd.size() || u32(cd, p) != 0x02014b50u)
+            return false;
+        flags = u16(cd, p + 8);
+        method = u16(cd, p + 10);
+        crc = u32(cd, p + 16);
+        packed = u32(cd, p + 20);
+        raw = u32(cd, p + 24);
+        attributes = u32(cd, p + 38);
+        local = u32(cd, p + 42);
+        const size_t nameAt = p + 46, extraAt = nameAt + u16(cd, p + 28),
+                     extraEnd = extraAt + u16(cd, p + 30), next = extraEnd + u16(cd, p + 32);
+        if (next > cd.size() || extraAt == nameAt)
+            return false;
+        name.assign((const char *)cd.data() + nameAt, extraAt - nameAt);
+        // Большие значения лежат в дополнительном поле в постоянном порядке.
+        if (packed == 0xffffffffu || raw == 0xffffffffu || local == 0xffffffffu)
+            for (size_t e = extraAt; e + 4 <= extraEnd;) {
+                size_t at = e + 4, fieldEnd = at + u16(cd, e + 2);
+                if (fieldEnd > extraEnd)
+                    return false;
+                if (u16(cd, e) == 1)
+                    for (uint64_t *value : {&raw, &packed, &local})
+                        if (*value == 0xffffffffu) {
+                            if (at + 8 > fieldEnd)
+                                return false;
+                            *value = u64(cd, at);
+                            at += 8;
+                        }
+                e = fieldEnd;
+            }
+        p = next;
+        return true;
+    }
+    // Находит начало данных файла и становится на него.
+    bool seekData(BigFile &file, uint64_t length) const {
+        std::vector<uint8_t> header(30);
+        if (local > length || length - local < 30 || !file.seek(local) || !file.read(header.data(), 30) ||
+            u32(header, 0) != 0x04034b50u)
+            return false;
+        const uint64_t start = local + 30 + u16(header, 26) + u16(header, 28);
+        return start <= length && packed <= length - start && file.seek(start);
+    }
+};
+
 // Разбирает бинарный SFO с проверкой границ таблиц и значений.
 static std::map<std::string, std::string> parseSfo(const std::vector<uint8_t> &v) {
     if (v.size() < 20 || u32(v, 0) != 0x46535000u)
@@ -91,90 +254,38 @@ static std::map<std::string, std::string> sfo(const std::string &path) {
 static bool zipReadEntry(const std::string &path, const std::string &wanted,
                          std::vector<uint8_t> &output) {
     PerformanceScope perfScope("archive.read_entry");
-    std::ifstream f(path, std::ios::binary);
-    if (!f)
+    BigFile file;
+    if (!file.open(path, BigFile::reading))
         return false;
-    f.seekg(0, std::ios::end);
-    std::streamoff fileSize = f.tellg();
-    if (fileSize < 22)
+    const uint64_t length = file.size();
+    std::vector<uint8_t> cd;
+    if (!zipDirectory(file, length, cd))
         return false;
-    size_t tailSize = (size_t)std::min<std::streamoff>(fileSize, 65557);
-    std::vector<uint8_t> tail(tailSize);
-    f.seekg(fileSize - (std::streamoff)tailSize);
-    f.read((char *)tail.data(), tail.size());
-    if ((size_t)f.gcount() != tail.size())
-        return false;
-    size_t eocd = tail.size();
-    for (size_t p = tail.size() - 22;; --p) {
-        if (u32(tail, p) == 0x06054b50u && p + 22u + u16(tail, p + 20) == tail.size()) {
-            eocd = p;
-            break;
-        }
-        if (p == 0)
-            break;
-    }
-    if (eocd == tail.size() || eocd + 22 > tail.size())
-        return false;
-    uint32_t cdSize = u32(tail, eocd + 12), cdOffset = u32(tail, eocd + 16);
-    if (cdOffset == 0xffffffffu || cdSize == 0xffffffffu || cdSize > 16 * 1024 * 1024u ||
-        (uint64_t)cdOffset + cdSize > (uint64_t)fileSize)
-        return false;
-    std::vector<uint8_t> cd(cdSize);
-    f.clear();
-    f.seekg(cdOffset);
-    f.read((char *)cd.data(), cd.size());
-    if ((size_t)f.gcount() != cd.size())
-        return false;
-    for (size_t p = 0; p + 46 <= cd.size() && u32(cd, p) == 0x02014b50u;) {
-        uint16_t method = u16(cd, p + 10), nameLen = u16(cd, p + 28), extraLen = u16(cd, p + 30),
-                 commentLen = u16(cd, p + 32);
-        uint32_t expectedCrc = u32(cd, p + 16);
-        uint32_t comp = u32(cd, p + 20), raw = u32(cd, p + 24), local = u32(cd, p + 42);
-        size_t next = p + 46u + nameLen + extraLen + commentLen;
-        if (next > cd.size())
-            return false;
-        std::string name((char *)cd.data() + p + 46, nameLen);
+    ZipEntry entry;
+    for (size_t p = 0; p < cd.size() && entry.parse(cd, p);) {
         // Только точное имя: одноименный файл из подкаталога не должен подменять искомый.
-        if (name == wanted) {
-            if (comp > 256 * 1024 * 1024u || raw > 256 * 1024 * 1024u ||
-                (uint64_t)local + 30 > (uint64_t)fileSize)
-                return false;
-            std::vector<uint8_t> hdr(30);
-            f.clear();
-            f.seekg(local);
-            f.read((char *)hdr.data(), hdr.size());
-            if ((size_t)f.gcount() != hdr.size() || u32(hdr, 0) != 0x04034b50u)
-                return false;
-            uint16_t ln = u16(hdr, 26), le = u16(hdr, 28);
-            uint64_t data = (uint64_t)local + 30 + ln + le;
-            if (data + comp > (uint64_t)fileSize)
-                return false;
-            std::vector<uint8_t> packed(comp);
-            f.seekg((std::streamoff)data);
-            f.read((char *)packed.data(), packed.size());
-            if ((size_t)f.gcount() != packed.size())
-                return false;
-            if (method == 0) {
-                output = std::move(packed);
-                return output.size() == raw &&
-                       crc32(0L, output.data(), (uInt)output.size()) == expectedCrc;
-            }
-            if (method == 8) {
-                int decoded = 0;
-                char *bytes = stbi_zlib_decode_noheader_malloc((const char *)packed.data(),
-                                                               (int)packed.size(), &decoded);
-                if (!bytes || decoded < 0 || (uint32_t)decoded != raw) {
-                    if (bytes)
-                        stbi_image_free((stbi_uc *)bytes);
-                    return false;
-                }
-                output.assign((uint8_t *)bytes, (uint8_t *)bytes + decoded);
-                stbi_image_free((stbi_uc *)bytes);
-                return crc32(0L, output.data(), (uInt)output.size()) == expectedCrc;
-            }
+        if (entry.name != wanted)
+            continue;
+        if (entry.packed > 256 * 1024 * 1024u || entry.raw > 256 * 1024 * 1024u ||
+            !entry.seekData(file, length))
             return false;
-        }
-        p = next;
+        std::vector<uint8_t> packed((size_t)entry.packed);
+        if (!file.read(packed.data(), packed.size()))
+            return false;
+        if (entry.method == 0)
+            output = std::move(packed);
+        else if (entry.method == 8) {
+            int decoded = 0;
+            char *bytes = stbi_zlib_decode_noheader_malloc((const char *)packed.data(),
+                                                           (int)packed.size(), &decoded);
+            if (!bytes)
+                return false;
+            output.assign((uint8_t *)bytes, (uint8_t *)bytes + std::max(0, decoded));
+            stbi_image_free((stbi_uc *)bytes);
+        } else
+            return false;
+        return output.size() == entry.raw &&
+               crc32(0L, output.data(), (uInt)output.size()) == entry.crc;
     }
     return false;
 }
@@ -227,53 +338,22 @@ static bool extractArchive(const std::string &archive, const std::string &destin
             *writeFailed = true;
         return false;
     };
-    std::ifstream f(archive, std::ios::binary);
-    if (!f)
+    BigFile f;
+    if (!f.open(archive, BigFile::reading))
         return false;
-    f.seekg(0, std::ios::end);
-    std::streamoff length = f.tellg();
-    if (length < 22)
+    const uint64_t length = f.size();
+    std::vector<uint8_t> cd;
+    if (!zipDirectory(f, length, cd))
         return false;
-    size_t tailSize = (size_t)std::min<std::streamoff>(length, 65557);
-    std::vector<uint8_t> tail(tailSize);
-    f.seekg(length - (std::streamoff)tailSize);
-    f.read((char *)tail.data(), tailSize);
-    if ((size_t)f.gcount() != tailSize)
-        return false;
-    size_t end = tailSize;
-    for (size_t p = tailSize - 22;; --p) {
-        if (u32(tail, p) == 0x06054b50u && p + 22u + u16(tail, p + 20) == tailSize) {
-            end = p;
-            break;
-        }
-        if (!p)
-            break;
-    }
-    if (end == tailSize)
-        return false;
-    uint32_t cdSize = u32(tail, end + 12), cdOffset = u32(tail, end + 16);
-    if (cdSize == 0xffffffffu || cdOffset == 0xffffffffu || cdSize > 32 * 1024 * 1024u ||
-        (uint64_t)cdOffset + cdSize > (uint64_t)length)
-        return false;
-    std::vector<uint8_t> cd(cdSize);
-    f.clear();
-    f.seekg(cdOffset);
-    f.read((char *)cd.data(), cdSize);
-    if ((size_t)f.gcount() != cdSize)
-        return false;
-    size_t p = 0;
-    while (p < cd.size()) {
-        if (p + 46 > cd.size() || u32(cd, p) != 0x02014b50u)
+    std::vector<uint8_t> inBuf(128 * 1024), outBuf(128 * 1024);
+    ZipEntry entry;
+    for (size_t p = 0; p < cd.size();) {
+        if (!entry.parse(cd, p) || (entry.flags & 1) ||
+            ((entry.attributes >> 16) & 0170000) == 0120000)
             return false;
-        uint16_t flags = u16(cd, p + 8), method = u16(cd, p + 10), nl = u16(cd, p + 28),
-                 el = u16(cd, p + 30), cl = u16(cd, p + 32);
-        uint32_t expectedCrc = u32(cd, p + 16), packed = u32(cd, p + 20), raw = u32(cd, p + 24),
-                 local = u32(cd, p + 42), attrs = u32(cd, p + 38);
-        size_t next = p + 46u + nl + el + cl;
-        if (next > cd.size() || !nl || (flags & 1) || ((attrs >> 16) & 0170000) == 0120000)
-            return false;
-        std::string name((char *)cd.data() + p + 46, nl);
-        p = next;
+        std::string name = entry.name;
+        const uint16_t method = entry.method;
+        const uint64_t packed = entry.packed, raw = entry.raw;
         if (name.find('\0') != std::string::npos || !safeZipPath(name))
             return false;
         std::replace(name.begin(), name.end(), '\\', '/');
@@ -282,27 +362,18 @@ static bool extractArchive(const std::string &archive, const std::string &destin
             makeDirectories(outPath);
             continue;
         }
-        if ((method != 0 && method != 8) || (uint64_t)local + 30 > (uint64_t)length)
-            return false;
-        std::vector<uint8_t> hdr(30);
-        f.clear();
-        f.seekg(local);
-        f.read((char *)hdr.data(), 30);
-        if (f.gcount() != 30 || u32(hdr, 0) != 0x04034b50u)
-            return false;
-        uint64_t start = (uint64_t)local + 30 + u16(hdr, 26) + u16(hdr, 28);
-        if (start + packed > (uint64_t)length)
+        if (method != 0 && method != 8)
             return false;
         size_t slash = outPath.find_last_of('/');
         if (slash != std::string::npos)
             makeDirectories(outPath.substr(0, slash));
         std::string tmp = outPath + ".horizon-part";
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out)
+        if (!entry.seekData(f, length))
+            return false;
+        BigFile out;
+        if (!out.open(tmp, BigFile::writing))
             return failWrite();
-        f.clear();
-        f.seekg((std::streamoff)start);
-        uint8_t inBuf[16384], outBuf[16384];
+        bool writeOk = true;
         uint64_t remaining = packed, written = 0;
         uLong crc = crc32(0L, Z_NULL, 0);
         z_stream z{};
@@ -310,27 +381,26 @@ static bool extractArchive(const std::string &archive, const std::string &destin
         bool ok = method == 0 || initialized;
         int status = Z_OK;
         while (ok && remaining) {
-            size_t count = (size_t)std::min<uint64_t>(remaining, sizeof inBuf);
-            f.read((char *)inBuf, count);
-            if ((size_t)f.gcount() != count) {
+            size_t count = (size_t)std::min<uint64_t>(remaining, inBuf.size());
+            if (!f.read(inBuf.data(), count)) {
                 ok = false;
                 break;
             }
             remaining -= count;
             if (method == 0) {
-                out.write((char *)inBuf, count);
-                crc = crc32(crc, inBuf, (uInt)count);
+                writeOk = out.write(inBuf.data(), count);
+                crc = crc32(crc, inBuf.data(), (uInt)count);
                 written += count;
-                ok = (bool)out;
+                ok = writeOk;
                 continue;
             }
-            z.next_in = inBuf;
+            z.next_in = inBuf.data();
             z.avail_in = (uInt)count;
             while (ok) {
-                z.next_out = outBuf;
-                z.avail_out = sizeof outBuf;
+                z.next_out = outBuf.data();
+                z.avail_out = (uInt)outBuf.size();
                 status = inflate(&z, Z_NO_FLUSH);
-                size_t n = sizeof outBuf - z.avail_out;
+                size_t n = outBuf.size() - z.avail_out;
                 // Входной блок исчерпан и ожидающих данных нет: читаем следующий.
                 if (status == Z_BUF_ERROR && !n) {
                     status = Z_OK;
@@ -341,10 +411,10 @@ static bool extractArchive(const std::string &archive, const std::string &destin
                     break;
                 }
                 if (n) {
-                    out.write((char *)outBuf, n);
-                    crc = crc32(crc, outBuf, (uInt)n);
+                    writeOk = out.write(outBuf.data(), n);
+                    crc = crc32(crc, outBuf.data(), (uInt)n);
                     written += n;
-                    if (!out || written > raw) {
+                    if (!writeOk || written > raw) {
                         ok = false;
                         break;
                     }
@@ -365,12 +435,11 @@ static bool extractArchive(const std::string &archive, const std::string &destin
             inflateEnd(&z);
         if (method == 8 && status != Z_STREAM_END)
             ok = false;
-        out.close();
-        if (!out) {
+        if (!out.close() || !writeOk) {
             std::remove(tmp.c_str());
             return failWrite();
         }
-        ok = ok && written == raw && (uint32_t)crc == expectedCrc;
+        ok = ok && written == raw && (uint32_t)crc == entry.crc;
         if (!ok) {
             std::remove(tmp.c_str());
             return false;
