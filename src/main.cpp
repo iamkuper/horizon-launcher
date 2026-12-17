@@ -5,12 +5,18 @@
 #define HORIZON_DATA_DIR "ux0:data/vitalaun"
 #define HORIZON_APP_NAME "Horizon"
 #endif
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <zlib.h>
 #include <SDL.h>
 #include <algorithm>
 #include <atomic>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -39,6 +45,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include "localization.h"
 #ifdef __vita__
@@ -99,6 +106,9 @@ extern "C" {
 #include "modules/library.h"
 #include "modules/textRendering.h"
 #include "modules/deviceStatus.h"
+#include "modules/localName.h"
+#include "modules/qrCode.h"
+#include "modules/webTransfer.h"
 #include "modules/coverRendering.h"
 #include "modules/activity.h"
 #include "modules/settings.h"

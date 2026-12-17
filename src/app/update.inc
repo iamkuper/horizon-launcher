@@ -54,7 +54,7 @@ if (firstUiPresentLogged && !storePrepStarted) {
 }
 bool networkChecksReady = networkChecksNotBefore != 0 &&
                           SDL_TICKS_PASSED(SDL_GetTicks(), networkChecksNotBefore);
-if (networkChecksReady && storePrepConsumed && deviceStatus.network == 1 && !updates.busy() && !ftp.uploading) {
+if (networkChecksReady && storePrepConsumed && deviceStatus.network == 1 && !updates.busy() && !ftp.uploading && !webTransfer.receiving) {
     int64_t wallNow = (int64_t)time(nullptr);
     if (wallNow > 0 && lastStoreCheckTime > wallNow) {
         // При переводе системных часов начинаем новый часовой интервал.
@@ -68,7 +68,7 @@ if (networkChecksReady && storePrepConsumed && deviceStatus.network == 1 && !upd
     }
 }
 // Новую версию Horizon проверяем не чаще раза в 6 часов, после ошибки — через 15 минут.
-if (networkChecksReady && deviceStatus.network == 1 && !updates.busy() && !ftp.uploading &&
+if (networkChecksReady && deviceStatus.network == 1 && !updates.busy() && !ftp.uploading && !webTransfer.receiving &&
     !selfUpdateCheck.thread && (!nextSelfCheckAt || SDL_TICKS_PASSED(SDL_GetTicks(), nextSelfCheckAt))) {
     nextSelfCheckAt = SDL_GetTicks() + 15u * 60u * 1000u;
     int64_t age = (int64_t)time(nullptr) - selfRelease.checkedAt;
@@ -102,7 +102,7 @@ if (networkChecksReady && deviceStatus.network == 1 && !updates.busy() && !ftp.u
     }
 }
 // Updater новой версии ставим в фоне без уведомлений, чтобы обновление началось сразу по кнопке.
-if (networkChecksReady && deviceStatus.network == 1 && !updates.busy() && !ftp.uploading &&
+if (networkChecksReady && deviceStatus.network == 1 && !updates.busy() && !ftp.uploading && !webTransfer.receiving &&
     !uninstaller.running() && !updaterSetup.running() && !updaterCurrent &&
     selfUpdateAvailable(selfRelease) &&
     (!nextUpdaterSetupAt || SDL_TICKS_PASSED(SDL_GetTicks(), nextUpdaterSetupAt))) {
@@ -345,6 +345,8 @@ if (powerEvents) {
         // Закрываем сокеты до приостановки приложения, если уведомление
         // успело поступить в главный поток до системного сна.
         ftp.stop();
+        webTransfer.stop();
+        localName.stop();
         if (powerSleepLock) {
             sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
             powerSleepLock = false;
@@ -1035,6 +1037,30 @@ if (!ftp.finishedPackages.empty()) {
     ftp.finishedPackages.clear();
     redraw = true;
 }
+// Сервер для браузера нужен только открытому экрану передачи и начатой загрузке.
+{
+    static bool shownRunning = false;
+    static std::string shownName;
+    bool suspended = false;
+#ifdef __vita__
+    suspended = powerSuspended;
+#endif
+    webTransfer.update(deviceStatus, transferOpen && settingsOpen && !suspended);
+    localName.update(deviceStatus, (ftp.running || webTransfer.running) && !suspended);
+    const std::string name = localName.name();
+    const bool running = webTransfer.running;
+    if (webTransfer.sample() || running != shownRunning || name != shownName)
+        redraw = true;
+    shownRunning = running;
+    shownName = name;
+}
+bool webPackagesReceived = false;
+for (const auto &package : webTransfer.takeFinished()) {
+    webPackagesReceived = true;
+    storageInfo = readStorageInfo();
+    announce((russianUi ? "Получен " : "Received ") + package.name);
+    redraw = true;
+}
 #ifdef __vita__
 // Каждая завершённая передача отодвигает сканирование. Счётчик замечает
 // даже короткие загрузки между двумя опросами интерфейса.
@@ -1045,6 +1071,8 @@ if (uploadGeneration != lastFtpUploadGeneration) {
     lastFtpUploadGeneration = uploadGeneration;
     ftpPackageScanAt = now + 3500;
 }
+if (webPackagesReceived)
+    ftpPackageScanAt = now + 500;
 if (ftpPackageScanAt && SDL_TICKS_PASSED(now, ftpPackageScanAt) && !ftp.uploading &&
     libAsync && libLoader.requestPackages(apps)) {
     ftpPackageScanAt = 0;
@@ -1093,7 +1121,9 @@ bool ftpClientConnected = false;
 #ifdef __vita__
 ftpClientConnected = ftpvita_get_client_count() > 0;
 #endif
-bool ftpActivity = ftp.uploading;
+// Открытый экран передачи не дает уснуть не дольше 10 минут без действий.
+bool ftpActivity = ftp.uploading || webTransfer.receiving ||
+                   (transferOpen && (Uint32)(now - lastInput) < 600000u);
 #ifdef __vita__
 ftpActivity = ftpActivity || ftpvita_get_transfer_count() > 0;
 #endif

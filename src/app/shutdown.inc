@@ -5,6 +5,8 @@ traceAppTransition("process.shutdown.begin");
 appClosing.store(true);
 clocks.restore();
 ftp.stop();
+webTransfer.stop();
+localName.stop();
 storeCatalogSync.close();
 storeIconLoader.close();
 selfUpdateCheck.close();

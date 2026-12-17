@@ -36,6 +36,8 @@ auto requestAppLaunch = [&](const std::string &id) {
     }
     traceAppTransition("launch.ftp.stop.begin");
     ftp.stop();
+    webTransfer.stop();
+    localName.stop();
     traceAppTransition("launch.ftp.stop.done");
     std::string uri = "psgm:play?titleid=" + id;
     traceAppTransition("launch.request", uri.c_str());
@@ -296,6 +298,18 @@ auto downloadTasks = [&]() {
         task.bytesPerSecond = file.bytesPerSecond;
         received.push_back(std::move(task));
     }
+    if (webTransfer.receiving) {
+        const WebTransfer::Progress file = webTransfer.progress();
+        DownloadTask task;
+        task.id = "web:" + file.name;
+        task.title = file.name;
+        task.path = WebTransfer::directory();
+        task.state = DownloadTask::receiving;
+        task.received = file.received;
+        task.total = file.total;
+        task.bytesPerSecond = file.bytesPerSecond;
+        received.push_back(std::move(task));
+    }
     tasks.insert(tasks.begin(), received.begin(), received.end());
     auto it = std::find_if(tasks.begin(), tasks.end(),
                            [&](const DownloadTask &task) { return task.id == downloadsSelected; });
@@ -384,6 +398,8 @@ struct DownloadPlate {
 int footerRight = 0;
 constexpr int plateKeySize = 36;
 SDL_Rect downloadPlateBox{0, 0, 0, 0};
+// Экран «Передача через браузер» внутри настроек.
+bool transferOpen = false;
 auto downloadsAvailable = [&]() {
     return !downloadsOpen && !configureOpen && !renameOpen && !uninstallConfirm &&
            !fullResetConfirm && !categoryPicker && !aboutOpen && !storeIntroPhase &&
@@ -397,6 +413,18 @@ auto downloadPlate = [&]() {
     // Одни только загрузки на паузе место на экране не занимают.
     const bool noDownloads = tasks.empty() || tasks[0].state == DownloadTask::paused;
     const int frameWidth = 12 + 10 + plateKeySize + 8;
+    if (noDownloads && webTransfer.receiving) {
+        const WebTransfer::Progress file = webTransfer.progress();
+        const std::string tail = " · " + formatSpeed(file.bytesPerSecond);
+        plate.label = russianUi ? "Приём" : "Receiving";
+        const int room = 910 - footerRight - 20 - frameWidth - textWidth(plate.label + " · " + tail, 13);
+        if (room >= 50)
+            plate.label += " · " + fitTextToWidth(file.name, 13, std::min(190, room));
+        plate.label += tail;
+        const int width = textWidth(plate.label, 13) + frameWidth;
+        plate.box = {910 - width, 496, width, 28};
+        return plate;
+    }
     if (noDownloads && ftp.receiving) {
         const std::string speed = formatSpeed(ftp.receiveSpeed);
         plate.label = (russianUi ? "FTP загрузка · " : "FTP upload · ") + speed;
@@ -521,7 +549,7 @@ auto buildAppList = [&]() {
     std::deque<AppSizeLoader::Job> jobs;
     std::vector<std::pair<std::string, const App *>> sorted;
     for (const App &app : apps)
-        if (!app.isVpk && app.id != storeId && !isSystemApplication(app))
+        if (!app.isVpk && app.id != storeId && !isOwnTitle(app.id) && !isSystemApplication(app))
             sorted.push_back({foldTitle(displayAppTitle(app)), &app});
     std::sort(sorted.begin(), sorted.end(),
               [](const auto &a, const auto &b) { return a.first < b.first; });
@@ -569,6 +597,10 @@ auto askAppListDelete = [&]() {
     }
     configureId = appList[appListChoice].id;
     uninstallConfirm = true;
+};
+auto openTransfer = [&]() {
+    transferOpen = true;
+    lastInput = SDL_GetTicks();
 };
 int settingsPage = 0, settingsGroupChoice = 0;
 auto selectedSetting = [&]() {
@@ -770,7 +802,7 @@ auto leavePowerSuspend = [&](const char *reason) {
 // Останавливаем приложение штатно, чтобы потоки закрыли файлы до удаления данных.
 auto confirmFullReset = [&]() {
     ftp.sample();
-    if (ftp.uploading || updates.busy() || uninstaller.running()) {
+    if (ftp.uploading || webTransfer.receiving || updates.busy() || uninstaller.running()) {
         fullResetConfirm = false;
         announce("Wait for background transfers");
         return;
@@ -821,8 +853,8 @@ auto downloadSelfUpdate = [&]() {
 auto launchUpdater = [&]() {
     updaterLaunchPending = false;
     ftp.sample();
-    if (ftp.uploading) {
-        announce("Wait for FTP transfer");
+    if (ftp.uploading || webTransfer.receiving) {
+        announce(webTransfer.receiving ? "Wait for background transfers" : "Wait for FTP transfer");
         return;
     }
     if (uninstaller.running()) {
@@ -1010,6 +1042,8 @@ auto changeSetting = [&](int direction) {
         }
     } else if (row == 26) {
         openAppList();
+    } else if (row == 27) {
+        openTransfer();
     } else if (row == 19) {
 #ifdef __vita__
         announce("Cover cache cleanup is available on Mac");
@@ -1035,8 +1069,8 @@ auto changeSetting = [&](int direction) {
         lastInput = SDL_GetTicks();
     } else if (row == 13) {
         ftp.sample();
-        if (ftp.uploading) {
-            announce("Wait for FTP transfer");
+        if (ftp.uploading || webTransfer.receiving) {
+            announce(webTransfer.receiving ? "Wait for background transfers" : "Wait for FTP transfer");
             return;
         }
         if (uninstaller.running()) {

@@ -67,15 +67,17 @@ if (oledOff) {
                 SDL_SetTextureColorMod(fontTex, 255, 255, 255);
                 SDL_SetTextureAlphaMod(fontTex, 235);
                 SDL_RenderCopy(renderer, fontTex, &src, &dst);
-                text(barX, y + 35, fitTextToWidth(task.path, 11, barW - 50), 11, {205, 220, 230, 170});
+                if (!task.total)
+                    text(barX, y + 35, fitTextToWidth(task.path, 11, barW - 50), 11, {205, 220, 230, 170});
             } else
                 rowIcon(iconBox, task.id, title);
             text(barX, y + 11, fitTextToWidth(title, 18, barW - 50 - textWidth(state, 15)), 18);
             text(896 - textWidth(state, 15), y + 13, state, 15, {205, 224, 240, 230});
-            if (loading || task.state == DownloadTask::installing ||
+            const bool counted = (loading || receiving) && task.total;
+            if (loading || counted || task.state == DownloadTask::installing ||
                 task.state == DownloadTask::unpacking) {
                 roundRect(barX, y + 44, barW, 5, 2, {4, 10, 18, 190});
-                if (loading && task.total) {
+                if (counted) {
                     const int fill = (int)(barW * std::min(1.0, (double)task.received / (double)task.total));
                     if (fill > 0)
                         roundRect(barX, y + 44, fill, 5, 2, {65, 145, 255, 255});
@@ -499,6 +501,8 @@ if (oledOff) {
             settingsTitle = settingsGroups[settingsPage - 1].name;
         if (appListOpen)
             settingsTitle = "All applications";
+        else if (transferOpen)
+            settingsTitle = "Browser transfer";
         text(50, 26, tr(settingsTitle), 22, {245, 249, 252, 255}, true);
         drawStatus(deviceStatus, !screenDimmed);
     } else {
@@ -513,6 +517,9 @@ if (oledOff) {
         text(96, 22, HORIZON_APP_NAME, 16, {245, 249, 252, 245}, true);
         std::string ftpProfileLine =
             ftp.running && !ftp.boundIp.empty() ? ftp.boundIp : tr("FTP inactive");
+        // Имя показываем, только когда приставка на него уже отвечает.
+        if (ftp.running && !localName.name().empty())
+            ftpProfileLine = localName.name() + " · " + ftpProfileLine;
         text(96, 44, ftpProfileLine, 11, {220, 232, 242, 190});
         drawStatus(deviceStatus, !screenDimmed);
     }
@@ -851,6 +858,47 @@ if (oledOff) {
                 backX += 25 + textWidth("Delete application", 15) + 34;
             }
             prompt(4, backX, "Back");
+        } else if (transferOpen) {
+            if (webTransfer.running) {
+                constexpr int dot = 10, quiet = 4 * dot, qrX = 50, qrY = 92,
+                              qrSide = QrCode::size * dot + 2 * quiet, rightX = qrX + qrSide + 36,
+                              rightW = 910 - rightX;
+                // В коде указан IP: он откроется и там, где имена .local не работают.
+                const std::string number = webTransfer.address(webTransfer.ip);
+                const std::string name = localName.name();
+                static std::string drawnLink;
+                static QrCode qr;
+                if (number != drawnLink) {
+                    qr = QrCode(number);
+                    drawnLink = number;
+                }
+                if (qr.valid) {
+                    roundRect(qrX, qrY, qrSide, qrSide, 10, {255, 255, 255, 255});
+                    for (int y = 0; y < QrCode::size; ++y)
+                        for (int x = 0, end; x < QrCode::size; x = end) {
+                            for (end = x + 1; end < QrCode::size && qr.dark[y][end] == qr.dark[y][x];)
+                                ++end;
+                            if (qr.dark[y][x])
+                                rect(qrX + quiet + x * dot, qrY + quiet + y * dot, (end - x) * dot, dot,
+                                     {0, 0, 0, 255});
+                        }
+                }
+                const SDL_Color plain{230, 238, 244, 240}, soft{205, 220, 230, 200};
+                wrappedText(rightX, 104, "1. Connect your phone or computer to the same Wi-Fi network.", 17,
+                            rightW, 2, plain);
+                wrappedText(rightX, 172, "2. Scan the QR code or open this address in a browser:", 17,
+                            rightW, 2, plain);
+                text(rightX, 228, name.empty() ? number : webTransfer.address(name), 24,
+                     {245, 249, 252, 255}, true);
+                if (!name.empty())
+                    text(rightX, 264, (russianUi ? "или " : "or ") + number, 15, soft);
+                wrappedText(rightX, 308, "3. Choose VPK files. They will appear in the library.", 17, rightW,
+                            2, plain);
+                wrappedText(rightX, 376, "Keep this screen open until the transfer starts.", 14,
+                            rightW, 2, soft);
+            } else
+                text(50, 112, tr(deviceStatus.network == 1 ? "Starting..." : "Connect to Wi-Fi"), 20);
+            prompt(4, 50, "Back");
         } else if (aboutOpen) {
             text(50, 151, "Horizon", 34);
             wrappedText(

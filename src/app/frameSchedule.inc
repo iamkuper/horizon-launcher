@@ -22,7 +22,7 @@ if (syncFrame != prevSyncFrame) {
 // Повышаем частоты при подготовке видимых данных, загрузке и установке пакетов.
 // Во время FTP-передачи сохраняем системные настройки частот.
 PowerClocks::Mode prevMode = clocks.mode;
-if (ftp.uploading) {
+if (ftp.uploading || webTransfer.receiving) {
     // После восстановления не опрашиваем и не выставляем частоты на каждом кадре.
     if (clocks.mode != PowerClocks::modeUnknown)
         clocks.restore();
@@ -87,6 +87,8 @@ if (!redraw) {
     }
     if (ftp.uploading)
         limitWait(ftp.statsAt + 500);
+    if (transferOpen || webTransfer.thread)
+        limitWait(now + 250u);
 #ifdef __vita__
     if (ftpPackageScanAt && !SDL_TICKS_PASSED(now, ftpPackageScanAt))
         limitWait(ftpPackageScanAt);

@@ -513,7 +513,8 @@ auto setHidden = [&](const std::string &id, bool hidden) {
     return true;
 };
 auto leftOutOfLibrary = [&](const App &app) {
-    return (settings.hideSystemApps && isSystemApplication(app)) ||
+    return isOwnTitle(app.id) || isOwnTitle(app.packageTitleId) ||
+           (settings.hideSystemApps && isSystemApplication(app)) ||
            (!settings.showHiddenApps && hiddenApps.count(app.id));
 };
 auto displayAppTitle = [&](const App &app) -> const std::string & {
@@ -872,6 +873,8 @@ if (needAsyncScan) {
 bool powerSleepLock = false;
 Uint32 sleepPowerChanged = SDL_GetTicks();
 FtpService ftp;
+WebTransfer webTransfer;
+LocalName localName;
 PowerClocks clocks;
 #ifdef __vita__
 bool powerSuspended = false;

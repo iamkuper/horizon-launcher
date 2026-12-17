@@ -107,6 +107,9 @@ static DeviceStatus readDeviceStatus() {
             if (it->ifa_addr && (it->ifa_flags & IFF_UP) && (it->ifa_flags & IFF_RUNNING) &&
                 !(it->ifa_flags & IFF_LOOPBACK)) {
                 status.network = 1;
+                if (it->ifa_addr->sa_family != AF_INET)
+                    continue;
+                status.ip = inet_ntoa(((sockaddr_in *)it->ifa_addr)->sin_addr);
                 break;
             }
         freeifaddrs(list);

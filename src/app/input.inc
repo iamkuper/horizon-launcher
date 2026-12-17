@@ -72,6 +72,22 @@ auto handleSettingsEvent = [&](const SDL_Event &e, bool &redraw) {
         handleAppListEvent(e);
         return;
     }
+    if (transferOpen) {
+        bool back = false;
+        if (e.type == SDL_KEYDOWN && !e.key.repeat)
+            back = e.key.keysym.sym == SDLK_ESCAPE;
+        else if (e.type == SDL_CONTROLLERBUTTONDOWN)
+            back = e.cbutton.button == SDL_CONTROLLER_BUTTON_B ||
+                   e.cbutton.button == SDL_CONTROLLER_BUTTON_START;
+        else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT)
+            back = e.button.y >= 494 && e.button.x >= 50 &&
+                   e.button.x < 75 + textWidth("Back", 15);
+        if (back) {
+            transferOpen = false;
+            redraw = true;
+        }
+        return;
+    }
     if (fullResetConfirm) {
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
             if (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_SPACE)
@@ -176,7 +192,7 @@ auto handleSettingsEvent = [&](const SDL_Event &e, bool &redraw) {
                 settingsChoice = item;
                 int row = selectedSetting();
                 if (row == 12 || row == 13 || row == 14 || row == 19 || row == 20 || row == 21 ||
-                    row == 22 || row == 23 || row == 25 || row == 26)
+                    row == 22 || row == 23 || row == 25 || row == 26 || row == 27)
                     changeSetting(1);
             }
         }
@@ -794,6 +810,8 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
         startupLog.mark("power.app.background");
         ftpRestartPending = true;
         ftp.stop();
+        webTransfer.stop();
+        localName.stop();
     }
     if (e.type == SDL_APP_DIDENTERFOREGROUND) {
 #ifdef __vita__

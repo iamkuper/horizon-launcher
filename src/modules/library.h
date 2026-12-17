@@ -36,7 +36,7 @@ static std::unordered_map<std::string, App> loadAppsCacheMap(const std::string &
         if (p5 == std::string::npos)
             continue;
         std::string id = line.substr(0, p1);
-        if (!validId(id))
+        if (!validId(id) || isOwnTitle(id))
             continue;
         std::string title = line.substr(p1 + 1, p2 - p1 - 1);
         std::string cat = line.substr(p2 + 1, p3 - p2 - 1);
@@ -94,7 +94,7 @@ static void addAppIncremental(std::vector<App> &result, std::unordered_set<std::
     if (!validId(id) || found.count(id))
         return;
     // Сам Horizon и Horizon Updater в библиотеке не показываем.
-    if (id == selfTitleId || id == updaterTitleId) {
+    if (isOwnTitle(id)) {
         found.insert(id);
         auto own = sfo(root + "/" + id + (appmeta ? "/param.sfo" : "/sce_sys/param.sfo"));
         installedVersions[id] = own["APP_VER"];
@@ -209,7 +209,7 @@ static void scanVpkRoot(const std::string &root, std::vector<App> &result,
         auto meta = parseSfo(sfoData);
         std::string titleId = meta["TITLE_ID"], packageVersion = meta["APP_VER"];
         // Собственный VPK Horizon не показываем как пакет для установки.
-        if (titleId == selfTitleId || titleId == updaterTitleId) {
+        if (isOwnTitle(titleId)) {
             std::memset(&ent, 0, sizeof ent);
             continue;
         }
