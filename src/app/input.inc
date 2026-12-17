@@ -779,6 +779,19 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
         quit = true;
         return;
     }
+    if (!menuBackdrop.empty()) {
+        // Проверка меню на Mac: остальной интерфейс кнопок не получает.
+        if (e.type == SDL_KEYDOWN) {
+            const SDL_Keycode key = e.key.keysym.sym;
+            if (key == SDLK_UP || key == SDLK_DOWN)
+                menuItem = (menuItem + 1) % GameMenu::itemCount;
+            else if (key == SDLK_RETURN || key == SDLK_ESCAPE)
+                quit = true;
+            lastInput = SDL_GetTicks();
+        }
+        redraw = true;
+        return;
+    }
     if (e.type == SDL_JOYAXISMOTION || e.type == SDL_CONTROLLERAXISMOTION)
         return;
     const bool physicalInput = e.type == SDL_KEYDOWN || e.type == SDL_CONTROLLERBUTTONDOWN ||

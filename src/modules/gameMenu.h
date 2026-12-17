@@ -38,8 +38,14 @@ struct GameMenu {
                     duration((uint64_t)((item.total - item.received) / item.bytesPerSecond));
         const std::string line = fitTextToWidth(item.title, 13, 200) + tail;
         const int x = 50, y = 26, h = 28;
-        roundRect(x, y, textWidth(line, 13) + 28, h, h / 2, {211, 228, 239, 46});
-        text(x + 14, y + h / 2 - (int)std::round(32.f * 13 / 58.f), line, 13,
+        const int icon = 18, lead = 10 + icon + 6;
+        roundRect(x, y, lead + textWidth(line, 13) + 14, h, h / 2, {211, 228, 239, 46});
+        // Значок загрузки из атласа шрифта.
+        const SDL_Rect src{864, 1040, 18, 18}, dst{x + 10, y + (h - icon) / 2, icon, icon};
+        SDL_SetTextureColorMod(fontTex, 242, 246, 250);
+        SDL_SetTextureAlphaMod(fontTex, 230);
+        SDL_RenderCopy(renderer, fontTex, &src, &dst);
+        text(x + lead, y + h / 2 - (int)std::round(32.f * 13 / 58.f), line, 13,
              {242, 246, 250, 230});
     }
 
