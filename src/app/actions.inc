@@ -142,8 +142,16 @@ auto launchApp = [&](int index) {
     const bool countsAsGame = appCategory(a) != 5 && a.id != storeId;
     if (countsAsGame)
         savePlaySession(playSessionPath, a.id);
+    // Метка для плагина Horizon Return: после этой игры он снова откроет Horizon.
+    const char *returnMark = "ux0:data/Horizon/return.txt";
+    sceIoMkdir("ux0:data/Horizon", 0777);
+    if (FILE *f = std::fopen(returnMark, "w")) {
+        std::fputs(a.id.c_str(), f);
+        std::fclose(f);
+    }
     int result = requestAppLaunch(a.id);
     if (result < 0) {
+        std::remove(returnMark);
         updates.resumeAfterLaunchFailure();
         std::remove(resumePath);
         if (countsAsGame)
