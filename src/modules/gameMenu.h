@@ -28,27 +28,19 @@ struct GameMenu {
     static void drawDownload(const Download &item) {
         if (item.title.empty())
             return;
-        const int x = 50, y = 24, w = 330;
-        const SDL_Color bright{242, 246, 250, 230}, soft{220, 230, 238, 170};
-        std::string percent;
+        // Одна строка в теге: название, процент и оставшееся время.
+        std::string tail;
         if (item.total)
-            percent = std::to_string(std::min<uint64_t>(100, item.received * 100 / item.total)) + "%";
-        const int percentW = textWidth(percent, 15);
-        text(x, y, fitTextToWidth(item.title, 15, w - percentW - 16), 15, bright);
-        text(x + w - percentW, y, percent, 15, bright);
-        roundRect(x, y + 25, w, 4, 2, {220, 230, 238, 55});
-        if (item.total) {
-            const int fill = (int)(w * std::min(1.0, (double)item.received / (double)item.total));
-            if (fill > 0)
-                roundRect(x, y + 25, fill, 4, 2, {65, 145, 255, 255});
-        }
-        text(x, y + 35, transferRate(item.bytesPerSecond), 12, soft);
-        if (item.total > item.received && item.bytesPerSecond >= 1) {
-            const std::string left =
-                (russianUi ? "Осталось " : "Left: ") +
-                duration((uint64_t)((item.total - item.received) / item.bytesPerSecond));
-            text(x + w - textWidth(left, 12), y + 35, left, 12, soft);
-        }
+            tail += " · " +
+                    std::to_string(std::min<uint64_t>(100, item.received * 100 / item.total)) + "%";
+        if (item.total > item.received && item.bytesPerSecond >= 1)
+            tail += " · " +
+                    duration((uint64_t)((item.total - item.received) / item.bytesPerSecond));
+        const std::string line = fitTextToWidth(item.title, 13, 200) + tail;
+        const int x = 50, y = 26, h = 28;
+        roundRect(x, y, textWidth(line, 13) + 28, h, h / 2, {211, 228, 239, 46});
+        text(x + 14, y + h / 2 - (int)std::round(32.f * 13 / 58.f), line, 13,
+             {242, 246, 250, 230});
     }
 
     static const char *label(int item) {
