@@ -9,7 +9,8 @@ A custom launcher for PlayStation Vita with a unified library, a homebrew store,
 - Browse and search Horizon Store, with package downloads and installations from the launcher.
 - Check for supported application updates and manage automatic downloads and installations.
 - Install local VPK packages from `ux0:vpk/` and `ux0:data/psvitaalive/downloads/`.
-- Transfer files through the built-in FTP server.
+- Transfer files through the built-in FTP server or a web browser.
+- Optional plugins: an in-game menu on the PS button, return to Horizon after a game, downloads while playing, and start with the console.
 - Configure language, display, power, network, and library settings.
 
 ## Screenshots
@@ -20,6 +21,38 @@ A custom launcher for PlayStation Vita with a unified library, a homebrew store,
 | Store shortcut | Background download |
 | ![Store shortcut](docs/screenshots/home.png) | ![Background download](docs/screenshots/download.png) |
 
+## Install
+
+Download `Horizon.vpk` from the [latest release](https://github.com/iamkuper/horizon-launcher/releases/latest) and install it on a homebrew-enabled PS Vita with VitaShell. Later updates are installed from Settings > System > Horizon version. `HorizonUpdater.zip` in the release is downloaded by Horizon itself, you do not need to install it.
+
+## Plugins
+
+Horizon works without plugins. On first start it offers to install its own, and you can install or remove them later in Settings > System > Horizon plugins. The console has to restart after each change.
+
+| Plugin | Section in `config.txt` | Purpose |
+| --- | --- | --- |
+| `horizon-cover.skprx` | `*KERNEL` | Draws the in-game menu and hides LiveArea during transitions |
+| `horizon-return.suprx` | `*main` | Returns to Horizon after a game and starts Horizon with the console |
+| `horizon-download.suprx` | `*main` | Continues Horizon downloads while a game is running |
+
+The files are copied to `ur0:tai/`, and the active taiHEN config (`ux0:tai/config.txt`, or `ur0:tai/config.txt` if the first one does not exist) is updated. The previous version is kept next to it as `config.before-horizon.txt`. Other plugins are left as they are, except return-to-launcher, which does the same job: its lines are commented out, and restored when you remove the Horizon plugins.
+
+Start with the console is off by default. Turn it on in Settings > System.
+
+### If the console does not start
+
+1. Hold the power button until the console turns off.
+2. Turn it on and hold **SELECT** until LiveArea appears, then for about five more seconds. Horizon Return and Horizon Download stay off until the next restart. All other plugins, including the SD2Vita driver, work as usual.
+3. Open Horizon and turn off Start with the console, or remove the plugins in Settings > System.
+
+If that does not help, hold **L** while turning the console on. This disables all taiHEN plugins. With SD2Vita your card will not be available in this mode, so you may see another memory card without Horizon. Open VitaShell and delete the three `horizon-` lines from `config.txt`, or restore `config.before-horizon.txt`, then restart without holding any buttons.
+
+If a start with the console does not finish, Horizon Return skips the next one and Horizon turns the setting off.
+
+To keep a plugin off without removing it, create an empty file `ux0:data/Horizon/return.off` or `ux0:data/Horizon/download.off`.
+
+Remove the plugins in Settings before deleting Horizon, because deleting the application does not remove them.
+
 ## Build for PS Vita
 
 A VitaSDK toolchain, CMake, Git, and Python 3 are required. The build script expects VitaSDK at `../prototype/third_party/vita/vitasdk` relative to the repository. Adjust `VITASDK` in `build_vita.sh` if your installation is elsewhere. The script downloads a pinned SDL2 revision for the native GXM renderer.
@@ -28,7 +61,7 @@ A VitaSDK toolchain, CMake, Git, and Python 3 are required. The build script exp
 ./build_vita.sh
 ```
 
-The resulting package is `build_vita/launcher.vpk`. Install it on a homebrew-enabled PS Vita using VitaShell. The package requests extended permissions to access installed applications.
+The script also builds the plugins and puts them into both packages. The resulting package is `build_vita/launcher.vpk`. Install it on a homebrew-enabled PS Vita using VitaShell. The package requests extended permissions to access installed applications.
 
 ## Run on macOS
 
@@ -58,6 +91,8 @@ The macOS build is intended for interface testing. It cannot launch Vita applica
 | Settings | START | S |
 | Search store | Triangle | Keyboard input |
 | Back | Circle | Esc |
+| Main page | PS (with plugins) | Home |
+| In-game menu | PS in a game started from Horizon (with plugins) | — |
 
 ## FTP
 
@@ -66,6 +101,7 @@ When a network connection is available, Horizon starts its FTP server on port `1
 ## Project layout
 
 - `src/` — launcher source and modules
+- `plugin/` — taiHEN plugins
 - `assets/` — interface graphics and fonts
 - `data/` — bundled catalogs and third-party notices
 - `third_party/` — vendored dependencies
