@@ -91,9 +91,21 @@ struct PluginSetup {
     std::string edit(const std::string &text, bool install) const {
         const std::string end = text.find("\r\n") != std::string::npos ? "\r" : "";
         std::vector<std::string> lines;
+        std::string current;
+        bool placed[count] = {};
         for (const std::string &line : split(text)) {
-            if (own(line) >= 0)
+            const std::string s = trim(line);
+            if (!s.empty() && s[0] == '*')
+                current = s;
+            const int mine = own(line);
+            if (mine >= 0) {
+                // Уже стоящая строка остается на своем месте, лишние убираем.
+                if (install && !placed[mine] && current == at(mine).section) {
+                    placed[mine] = true;
+                    lines.push_back(target + at(mine).file + end);
+                }
                 continue;
+            }
             if (install && rival(line))
                 lines.push_back(offMark + line);
             else if (!install && line.rfind(offMark, 0) == 0)
@@ -105,8 +117,10 @@ struct PluginSetup {
             for (const char *section : {"*KERNEL", "*main"}) {
                 std::vector<std::string> added;
                 for (int i = 0; i < count; ++i)
-                    if (std::string(at(i).section) == section)
+                    if (!placed[i] && std::string(at(i).section) == section)
                         added.push_back(target + at(i).file + end);
+                if (added.empty())
+                    continue;
                 size_t place = lines.size();
                 bool inside = false, exists = false;
                 for (size_t i = 0; i < lines.size(); ++i) {

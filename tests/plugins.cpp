@@ -32,6 +32,9 @@ int main() {
     assert(p.edit(usual, true) == expected);
     assert(p.edit(expected, true) == expected); // Повторная установка ничего не добавляет.
     assert(p.edit(expected, false) == usual + "\n");
+    const std::string mixed = "*KERNEL\nur0:tai/horizon-cover.skprx\nur0:tai/b.skprx\n*main\n"
+                              "ur0:tai/horizon-return.suprx\nur0:tai/horizon-download.suprx\nur0:tai/w.suprx\n";
+    assert(p.edit(mixed, true) == mixed); // Порядок уже записанных плагинов не меняется.
     // Самые разные конфиги: чужие плагины остаются на месте, свои записаны по одному разу.
     const std::string cases[] = {
         "", "\n\n", "*main\n", "*KERNEL", "*main\nur0:tai/henkaku.suprx\n*KERNEL\nur0:tai/x.skprx\n",
