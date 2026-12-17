@@ -39,7 +39,7 @@ if (oledOff) {
     };
     if (downloadsOpen) {
         text(50, 26, russianUi ? "Загрузки" : "Downloads", 22, {245, 249, 252, 255}, true);
-        drawStatus(deviceStatus, !screenDimmed && settings.values[10]);
+        drawStatus(deviceStatus, !screenDimmed);
         const auto tasks = downloadTasks();
         if (tasks.empty())
             text(50, downloadsTop + 10, russianUi ? "Загрузок нет" : "No downloads", 18,
@@ -122,7 +122,7 @@ if (oledOff) {
     } else if (storeOpen && storeDetail >= 0 && storeDetail < (int)storeReleases.size()) {
         const auto &release = storeReleases[storeDetail];
         text(50, 26, "Horizon Store", 23, {245, 249, 252, 255}, true);
-        drawStatus(deviceStatus, !screenDimmed && settings.values[10]);
+        drawStatus(deviceStatus, !screenDimmed);
         auto titleLines = buildWrappedLines(release.title, 27, 420, 2);
         int titleCount = std::max(1, (int)titleLines.size());
         int iconSide = 58, titleY = 107 - (58 + (titleCount - 1) * 28) / 2,
@@ -282,7 +282,7 @@ if (oledOff) {
             int cx = 340 + textWidth(visibleSearch, 12) + 3;
             rect(cx, 31, 1, 18, {235, 242, 248, 210});
         }
-        drawStatus(deviceStatus, !screenDimmed && settings.values[10]);
+        drawStatus(deviceStatus, !screenDimmed);
         SDL_Rect filterClip{storeListX, storeFilterY, storeListRight - storeListX, storeFilterH};
         SDL_RenderSetClipRect(renderer, &filterClip);
         int categoryX = storeListX - (int)storeCategoryScroll;
@@ -500,7 +500,7 @@ if (oledOff) {
         if (appListOpen)
             settingsTitle = "All applications";
         text(50, 26, tr(settingsTitle), 22, {245, 249, 252, 255}, true);
-        drawStatus(deviceStatus, !screenDimmed && settings.values[10]);
+        drawStatus(deviceStatus, !screenDimmed);
     } else {
         if (profileIcon) {
             SDL_Rect profileDst{50, 23, 36, 36};
@@ -514,7 +514,7 @@ if (oledOff) {
         std::string ftpProfileLine =
             ftp.running && !ftp.boundIp.empty() ? ftp.boundIp : tr("FTP inactive");
         text(96, 44, ftpProfileLine, 11, {220, 232, 242, 190});
-        drawStatus(deviceStatus, !screenDimmed && settings.values[10]);
+        drawStatus(deviceStatus, !screenDimmed);
     }
 
     auto prompt = [&](int icon, int x, const std::string &label, Uint8 alpha = 220) {

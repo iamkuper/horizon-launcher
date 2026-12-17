@@ -119,7 +119,7 @@ if (!redraw) {
         limitWait(nextStoreNavRepeat);
     if (storeOpen && !storeKeyboardOpen && storeCategoryRepeat)
         limitWait(nextStoreCategoryRepeat);
-    if (deviceStatus.charging && settings.values[10] && !screenDimmed)
+    if (deviceStatus.charging && !screenDimmed)
         limitWait(now + (400 - now % 400));
     if (!oledOff) {
         time_t wall = time(nullptr);

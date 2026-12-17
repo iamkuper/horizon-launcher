@@ -835,7 +835,7 @@ auto changeSetting = [&](int direction) {
             startupLog.mark("ftp.setting.change.done");
         }
         lastInput = SDL_GetTicks();
-    } else if ((row >= 15 && row <= 18) || (row >= 22 && row <= 23) || row == 25) {
+    } else if ((row >= 15 && row <= 18) || row == 25 || row == 27) {
         Settings updated = settings;
         if (row == 15)
             updated.hideSystemApps = (updated.hideSystemApps + direction + 2) % 2;
@@ -847,10 +847,13 @@ auto changeSetting = [&](int direction) {
             updated.fpsLimit = (updated.fpsLimit + direction + 2) % 2;
         else if (row == 18)
             updated.hideEmptyCategories = (updated.hideEmptyCategories + direction + 2) % 2;
-        else if (row == 22)
-            updated.autoDownloadUpdates = (updated.autoDownloadUpdates + direction + 2) % 2;
-        else
-            updated.autoInstallUpdates = (updated.autoInstallUpdates + direction + 2) % 2;
+        else {
+            // Установка без скачивания невозможна, поэтому режимов три: вручную, скачивать, устанавливать.
+            int mode = !updated.autoDownloadUpdates ? 0 : updated.autoInstallUpdates ? 2 : 1;
+            mode = (mode + direction + 3) % 3;
+            updated.autoDownloadUpdates = mode > 0;
+            updated.autoInstallUpdates = mode == 2;
+        }
         if (!saveSettings(settingsPath, updated)) {
             announce("Could not save settings");
             return;
@@ -866,7 +869,7 @@ auto changeSetting = [&](int direction) {
             }
             layoutReset = true;
         }
-        if ((row == 22 || row == 23) && settings.autoDownloadUpdates && metaAsync &&
+        if (row == 27 && settings.autoDownloadUpdates && metaAsync &&
             deviceStatus.network == 1 && !metaSync.isBusy()) {
             nextMetaSyncAt = SDL_GetTicks() + 15u * 60u * 1000u;
             lastMetaSyncTime = (int64_t)time(nullptr);
@@ -963,6 +966,6 @@ auto changeSetting = [&](int direction) {
 #else
         announce("Restart is available on Vita");
 #endif
-    } else
+    } else if (row == 14)
         aboutOpen = true;
 };

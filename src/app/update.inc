@@ -241,12 +241,12 @@ if (storeImagesReady && storeOpen) {
     }
     redraw = true;
 }
-// «Экран и интерфейс» — второй раздел, язык — четвертая строка.
-if (testLanguage && frame >= 1 && frame <= 9) {
+// «Экран и интерфейс» — второй раздел, язык — первая строка.
+if (testLanguage && frame >= 1 && frame <= 6) {
     SDL_Event key{};
     key.type = SDL_KEYDOWN;
-    const SDL_Keycode keys[] = {SDLK_s,    SDLK_DOWN,  SDLK_RETURN, SDLK_DOWN,  SDLK_DOWN,
-                                SDLK_DOWN, SDLK_RIGHT, SDLK_ESCAPE, SDLK_ESCAPE};
+    const SDL_Keycode keys[] = {SDLK_s,     SDLK_DOWN,   SDLK_RETURN,
+                                SDLK_RIGHT, SDLK_ESCAPE, SDLK_ESCAPE};
     key.key.keysym.sym = keys[frame - 1];
     SDL_PushEvent(&key);
 }
@@ -1180,7 +1180,7 @@ if (!oledOff && minute != displayedMinute) {
     redraw = true;
 }
 int chargePhase =
-    deviceStatus.charging && settings.values[10] && !screenDimmed ? (int)((now / 400) % 4) : -1;
+    deviceStatus.charging && !screenDimmed ? (int)((now / 400) % 4) : -1;
 if (chargePhase != displayedChargePhase) {
     displayedChargePhase = chargePhase;
     redraw = true;

@@ -42,7 +42,7 @@ static const char *settingNames[] = {"Start category",
                                      "Card animations",
                                      "Descriptions",
                                      "Profile",
-                                     "Dim after",
+                                     "Dim screen",
                                      "Dimming",
                                      "Auto sleep",
                                      "Automatic FTP",
@@ -54,35 +54,36 @@ static const char *settingNames[] = {"Start category",
                                      "About Horizon",
                                      "Version"};
 static const int settingCounts[] = {6, 4, 2, 2, 2, 5, 6, 6, 2, 2, 2, 2};
-static constexpr int localSettingCount = 27;
-static const char *localSettingNames[] = {"Hide system applications",
+static constexpr int localSettingCount = 28;
+static const char *localSettingNames[] = {"System applications",
                                           "FTP idle timeout",
-                                          "Frame rate limit",
-                                          "Hide empty categories",
+                                          "Frame rate",
+                                          "Empty categories",
                                           "Clear cover cache",
                                           "Full reset",
-                                          "Version",
+                                          "Horizon version",
                                           "Automatically download updates",
                                           "Automatically install updates",
                                           "Storage space",
-                                          "Show hidden applications",
-                                          "All applications"};
+                                          "Hidden applications",
+                                          "All applications",
+                                          "Application updates"};
 struct SettingGroup {
     const char *name;
     const int *rows;
     int count;
 };
-static const int settingsLibraryRows[] = {0, 1, 15, 25, 18, 12};
-static const int settingsAppearanceRows[] = {2, 3, 4, 11, 17};
-static const int settingsPowerRows[] = {5, 6, 7, 10};
-static const int settingsNetworkRows[] = {8, 16, 22, 23};
-static const int settingsStorageRows[] = {26, 20};
-static const int settingsSystemRows[] = {13, 14, 21, 24};
-static const SettingGroup settingsGroups[] = {{"Library", settingsLibraryRows, 6},
-                                              {"Screen & Interface", settingsAppearanceRows, 5},
-                                              {"Power", settingsPowerRows, 4},
-                                              {"Network", settingsNetworkRows, 4},
-                                              {"Storage & Data", settingsStorageRows, 2},
+static const int settingsLibraryRows[] = {0, 1, 15, 25, 18};
+static const int settingsAppearanceRows[] = {11, 3, 2, 17};
+static const int settingsPowerRows[] = {5, 6, 7};
+static const int settingsNetworkRows[] = {27, 8, 16};
+static const int settingsStorageRows[] = {24, 26, 12};
+static const int settingsSystemRows[] = {21, 13, 14, 20};
+static const SettingGroup settingsGroups[] = {{"Library", settingsLibraryRows, 5},
+                                              {"Screen & Interface", settingsAppearanceRows, 4},
+                                              {"Power & Brightness", settingsPowerRows, 3},
+                                              {"Network", settingsNetworkRows, 3},
+                                              {"Storage", settingsStorageRows, 3},
                                               {"System", settingsSystemRows, 4}};
 static constexpr int settingsGroupCount = sizeof(settingsGroups) / sizeof(settingsGroups[0]);
 
@@ -158,7 +159,7 @@ static bool saveSettings(const std::string &path, const Settings &settings) {
 static std::string settingValue(const Settings &settings, int row) {
     int value = row < settingsCount ? settings.values[row] : 0;
     if (row == 15)
-        return tr(settings.hideSystemApps ? "On" : "Off");
+        return tr(settings.hideSystemApps ? "Hide" : "Show");
     if (row == 16) {
         const char *options[] = {"15 seconds", "1 minute",   "3 minutes",
                                  "5 minutes",  "10 minutes", "Never"};
@@ -167,15 +168,15 @@ static std::string settingValue(const Settings &settings, int row) {
     if (row == 17)
         return settings.fpsLimit ? "60 FPS" : "30 FPS";
     if (row == 18)
-        return tr(settings.hideEmptyCategories ? "On" : "Off");
+        return tr(settings.hideEmptyCategories ? "Hide" : "Show");
     if (row == 21)
         return appVersion;
-    if (row == 22)
-        return tr(settings.autoDownloadUpdates ? "On" : "Off");
-    if (row == 23)
-        return tr(settings.autoInstallUpdates ? "On" : "Off");
+    if (row == 27)
+        return tr(!settings.autoDownloadUpdates  ? "Manually"
+                  : settings.autoInstallUpdates ? "Download and install"
+                                                : "Download");
     if (row == 25)
-        return tr(settings.showHiddenApps ? "On" : "Off");
+        return tr(settings.showHiddenApps ? "Show" : "Hide");
     if (row == 24)
         return formatSystemStorageLabel(readStorageInfo());
     if (row == 0)
@@ -185,7 +186,8 @@ static std::string settingValue(const Settings &settings, int row) {
         return order[value];
     }
     if (row == 5) {
-        const char *delay[] = {"Never", "3 seconds", "10 seconds", "30 seconds", "60 seconds", "5 seconds"};
+        const char *delay[] = {"Never",            "After 3 seconds",  "After 10 seconds",
+                               "After 30 seconds", "After 60 seconds", "After 5 seconds"};
         return delay[value];
     }
     if (row == 6) {
