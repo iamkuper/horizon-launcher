@@ -25,18 +25,15 @@ auto resumeDownloadsFromSystemUi = [&]() {
 #endif
 };
 
-auto launch = [&]() {
-    if (visible.empty())
-        return;
+auto launchApp = [&](int index) {
     if (updates.installing()) {
         announce(tr("Wait for update to finish"));
         return;
     }
-    if (uninstaller.running() && apps[visible[selected]].id != storeId) {
+    if (uninstaller.running() && apps[index].id != storeId) {
         announce("Wait for deletion to finish");
         return;
     }
-    int index = visible[selected];
     const App &a = apps[index];
     if (a.id == storeId) {
         ensureStoreIntroIcon();
@@ -168,6 +165,23 @@ auto launch = [&]() {
             selected = (int)(it - visible.begin());
     }
 };
+auto launch = [&]() {
+    if (!visible.empty())
+        launchApp(visible[selected]);
+};
+// Главная кнопка страницы релиза.
+auto storePrimaryAction = [&]() {
+    if (storeDetail < 0)
+        return;
+    const StoreAction action = storeAction().first;
+    App *app = storeInstalledApp();
+    if (action == StoreAction::open && app)
+        launchApp((int)(app - apps.data()));
+    else if (action == StoreAction::update && app)
+        queueUpdate(*app);
+    else if (action != StoreAction::busy)
+        installStoreDetail();
+};
 auto moveStoreSelection = [&](int dx, int dy) {
     if (storeFiltered.empty())
         return;
@@ -205,6 +219,119 @@ std::shared_ptr<AppSizeJob> configureSize;
 bool fullResetConfirm = false, fullResetRequested = false;
 int settingsChoice = 0;
 int categoryChoice = 0, categoryItem = -1;
+
+// Экран загрузок. Выбор храним по ID: список меняется, пока экран открыт.
+bool downloadsOpen = false;
+std::string downloadsSelected;
+int downloadsChoice = 0;
+constexpr int downloadsTop = 130, downloadsStep = 66, downloadsRows = 5;
+auto taskTitle = [&](const DownloadTask &task) {
+    auto it = std::find_if(apps.begin(), apps.end(), [&](const App &a) { return a.id == task.id; });
+    return it == apps.end() ? task.title : displayAppTitle(*it);
+};
+auto taskState = [&](const DownloadTask &task) -> std::string {
+    switch (task.state) {
+    case DownloadTask::downloading:
+        return russianUi ? "Загрузка" : "Downloading";
+    case DownloadTask::installing:
+        return russianUi ? "Установка" : "Installing";
+    case DownloadTask::unpacking:
+        return russianUi ? "Распаковка данных" : "Unpacking data";
+    case DownloadTask::paused:
+        return russianUi ? "На паузе" : "Paused";
+    default:
+        return russianUi ? "В очереди" : "Queued";
+    }
+};
+// Возвращает задания и поправляет выбор, если выбранное задание завершилось.
+auto downloadTasks = [&]() {
+    auto tasks = updates.tasks();
+    auto it = std::find_if(tasks.begin(), tasks.end(),
+                           [&](const DownloadTask &task) { return task.id == downloadsSelected; });
+    if (it != tasks.end())
+        downloadsChoice = (int)(it - tasks.begin());
+    downloadsChoice = std::max(0, std::min(downloadsChoice, (int)tasks.size() - 1));
+    downloadsSelected = tasks.empty() ? "" : tasks[downloadsChoice].id;
+    return tasks;
+};
+auto downloadsFirstRow = [&]() {
+    return std::max(0, downloadsChoice - downloadsRows + 1);
+};
+struct DownloadsFooter {
+    int pause = -1, cancel = -1, back = 50;
+};
+auto taskPauseLabel = [&](const DownloadTask &task) {
+    return tr(task.state == DownloadTask::paused ? "Resume download" : "Pause download");
+};
+auto downloadsFooter = [&](const std::vector<DownloadTask> &tasks) {
+    DownloadsFooter footer;
+    if (tasks.empty())
+        return footer;
+    const DownloadTask &task = tasks[downloadsChoice];
+    if (task.canPause || task.state == DownloadTask::paused) {
+        footer.pause = footer.back;
+        footer.back += 25 + textWidth(taskPauseLabel(task), 15) + 34;
+    }
+    if (task.canCancel) {
+        footer.cancel = footer.back;
+        footer.back += 25 + textWidth(tr("Cancel"), 15) + 34;
+    }
+    return footer;
+};
+// Плашка текущей задачи. Поверх диалогов и клавиатуры ее не показываем.
+struct DownloadPlate {
+    SDL_Rect box{0, 0, 0, 0};
+    std::string label;
+    float ratio = 0.f;
+};
+auto downloadsAvailable = [&]() {
+    return !downloadsOpen && !configureOpen && !renameOpen && !uninstallConfirm &&
+           !fullResetConfirm && !categoryPicker && !aboutOpen && !storeIntroPhase &&
+           !storeKeyboardOpen && cancelConfirmId.empty();
+};
+auto downloadPlate = [&]() {
+    DownloadPlate plate;
+    if (!downloadsAvailable())
+        return plate;
+    const auto tasks = updates.tasks();
+    // Одни только загрузки на паузе место на экране не занимают.
+    if (tasks.empty() || tasks[0].state == DownloadTask::paused)
+        return plate;
+    const DownloadTask &task = tasks[0];
+    plate.label = taskState(task);
+    if (task.state == DownloadTask::downloading && task.total) {
+        plate.ratio = std::min(1.f, (float)((double)task.received / (double)task.total));
+        plate.label += " " + std::to_string((int)(plate.ratio * 100.f)) + "%";
+    }
+    plate.label += ": " + fitTextToWidth(taskTitle(task), 13, 190);
+    if (tasks.size() > 1)
+        plate.label += "  +" + std::to_string(tasks.size() - 1);
+    const int width = textWidth(plate.label, 13) + 24 + textWidth("SELECT", 10) + 22;
+    plate.box = {910 - width, 466, width, 28};
+    return plate;
+};
+auto downloadsPause = [&]() {
+    const auto tasks = downloadTasks();
+    if (tasks.empty())
+        return;
+    const DownloadTask &task = tasks[downloadsChoice];
+    if (task.state == DownloadTask::paused)
+        updates.resumeDownload(task.id);
+    else if (task.canPause)
+        updates.pauseDownload(task.id);
+};
+auto downloadsCancel = [&]() {
+    const auto tasks = downloadTasks();
+    if (!tasks.empty() && tasks[downloadsChoice].canCancel)
+        askCancelDownload(tasks[downloadsChoice].id, taskTitle(tasks[downloadsChoice]));
+};
+auto downloadsMove = [&](int direction) {
+    const auto tasks = downloadTasks();
+    if (tasks.empty())
+        return;
+    downloadsChoice = std::max(0, std::min((int)tasks.size() - 1, downloadsChoice + direction));
+    downloadsSelected = tasks[downloadsChoice].id;
+};
 int settingsPage = 0, settingsGroupChoice = 0;
 auto selectedSetting = [&]() {
     if (settingsPage == 0)

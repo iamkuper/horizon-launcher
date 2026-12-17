@@ -733,10 +733,7 @@ auto pauseSelectedDownload = [&]() {
     if (!visible.empty())
         updates.pauseDownload(apps[visible[selected]].id);
 };
-auto queueSelectedUpdate = [&]() {
-    if (visible.empty())
-        return;
-    App &a = apps[visible[selected]];
+auto queueUpdate = [&](App &a) {
     if (updates.isManuallyPaused(a.id)) {
         updates.resumeDownload(a.id);
         return;
@@ -774,6 +771,10 @@ auto queueSelectedUpdate = [&]() {
         noticeUntil = 0;
     } else
         announce(tr("Could not queue update"));
+};
+auto queueSelectedUpdate = [&]() {
+    if (!visible.empty())
+        queueUpdate(apps[visible[selected]]);
 };
 auto footerPositions = [&](int index, const UpdateProgress *frameProgress = nullptr) {
     int action = -1, cursor = 50;
@@ -862,14 +863,15 @@ float storeScrollY = 0.f, storeCategoryScroll = 0.f;
 std::string storeSearch;
 std::vector<size_t> storeFiltered;
 std::vector<int> storeReleaseRows(storeReleases.size(), -1);
-std::vector<std::string> storeCategories{"all"};
+std::vector<std::string> storeCategories{"new", "all"};
+std::string storeNewFrom;
 auto rebuildStoreCategories = [&](const std::string &keep) {
     std::map<std::string, size_t> counts;
     for (const auto &release : storeReleases)
         if (!release.category.empty())
             counts[release.category]++;
-    storeCategories.clear();
-    storeCategories.push_back("all");
+    storeNewFrom = storeNewSince(storeReleases);
+    storeCategories = {"new", "all"};
     std::vector<std::pair<std::string, size_t>> ranked(counts.begin(), counts.end());
     std::stable_sort(ranked.begin(), ranked.end(), [](const auto &a, const auto &b) {
         return a.second != b.second ? a.second > b.second : a.first < b.first;
@@ -879,7 +881,7 @@ auto rebuildStoreCategories = [&](const std::string &keep) {
     auto it = std::find(storeCategories.begin(), storeCategories.end(), keep);
     storeCategorySelected = it == storeCategories.end() ? 0 : (int)(it - storeCategories.begin());
 };
-rebuildStoreCategories("all");
+rebuildStoreCategories("new");
 int storeDetail = -1, storeDetailScroll = 0, storeGalleryScroll = 0;
 constexpr int galleryW = 336, galleryH = 189, galleryStep = 348;
 std::map<std::string, SDL_Texture *> storeGalleryTextures;
@@ -953,8 +955,41 @@ auto storeSpaceLow = [&]() {
     // Без известного размера установку не блокируем.
     return storeSpace.needed && storeSpace.needed + storeSpace.reserved > storageInfo.freeBytes;
 };
-auto storeInstallLabel = [&]() {
-    return tr(storeSpaceLow() ? "Not enough space" : "Install");
+// Установленное приложение открытого релиза или nullptr.
+auto storeInstalledApp = [&]() -> App * {
+    if (storeDetail < 0 || storeDetail >= (int)storeReleases.size())
+        return nullptr;
+    const std::string &id = storeReleases[storeDetail].id;
+    auto it = std::find_if(apps.begin(), apps.end(),
+                           [&](const App &a) { return !a.isVpk && a.id == id; });
+    return it == apps.end() || updates.isIncomplete(id) ? nullptr : &*it;
+};
+// Задание открытого релиза: обновление установленного приложения или новая установка.
+auto storeDetailJob = [&]() -> std::string {
+    if (storeDetail < 0 || storeDetail >= (int)storeReleases.size())
+        return "";
+    const std::string &id = storeReleases[storeDetail].id;
+    return storeInstalledApp() ? id : UpdateService::storeJobId(id);
+};
+// Главная кнопка страницы релиза. Подсказка, нажатие и вид кнопки берут состояние отсюда.
+enum class StoreAction { install, noSpace, open, update, busy };
+auto storeAction = [&]() -> std::pair<StoreAction, std::string> {
+    const App *app = storeInstalledApp();
+    const std::string job = storeDetailJob();
+    const UpdateProgress p = updates.snapshot();
+    if (updates.isManuallyPaused(job))
+        return {StoreAction::busy, tr("Download paused")};
+    if (p.id == job && (p.phase == 1 || p.phase == 2 || p.phase == 5))
+        return {StoreAction::busy, app ? (russianUi ? "Идёт обновление" : "Updating")
+                                       : (russianUi ? "Идёт установка" : "Installing")};
+    if (updates.isQueued(job) || storePendingCards.count(job))
+        return {StoreAction::busy, russianUi ? "В очереди" : "Queued"};
+    if (app)
+        return hasAvailableUpdate(*app) ? std::make_pair(StoreAction::update, tr("Update"))
+                                        : std::make_pair(StoreAction::open, tr("Open"));
+    if (storeSpaceLow())
+        return {StoreAction::noSpace, tr("Not enough space")};
+    return {StoreAction::install, tr("Install")};
 };
 struct StoreFooterLayout {
     int install = -1, download = -1, cancel = -1, gallery = -1, back = 50;
@@ -962,7 +997,7 @@ struct StoreFooterLayout {
 auto storeDownloadState = [&]() {
     if (storeDetail < 0 || storeDetail >= (int)storeReleases.size())
         return 0;
-    std::string id = UpdateService::storeJobId(storeReleases[storeDetail].id);
+    std::string id = storeDetailJob();
     if (updates.isManuallyPaused(id))
         return 2;
     UpdateProgress p = updates.snapshot();
@@ -971,7 +1006,7 @@ auto storeDownloadState = [&]() {
 auto storeDownloadAction = [&]() {
     if (storeDetail < 0)
         return;
-    std::string id = UpdateService::storeJobId(storeReleases[storeDetail].id);
+    std::string id = storeDetailJob();
     if (storeDownloadState() == 2)
         updates.resumeDownload(id);
     else
@@ -979,8 +1014,7 @@ auto storeDownloadAction = [&]() {
 };
 auto cancelStoreDownload = [&]() {
     if (storeDetail >= 0 && storeDetail < (int)storeReleases.size())
-        askCancelDownload(UpdateService::storeJobId(storeReleases[storeDetail].id),
-                          storeReleases[storeDetail].title);
+        askCancelDownload(storeDetailJob(), storeReleases[storeDetail].title);
 };
 auto storeFooterLayout = [&]() {
     StoreFooterLayout layout;
@@ -990,20 +1024,14 @@ auto storeFooterLayout = [&]() {
         layout.download = x;
         x += 25 + textWidth(downloadState == 1 ? tr("Pause download") : tr("Resume download"), 15) + 30;
     }
-    if (storeDetail >= 0 &&
-        updates.canCancel(UpdateService::storeJobId(storeReleases[storeDetail].id))) {
+    if (storeDetail >= 0 && updates.canCancel(storeDetailJob())) {
         layout.cancel = x;
         x += 25 + textWidth(tr("Cancel"), 15) + 30;
     }
-    bool canInstall =
-        storeDetail >= 0 &&
-        !std::any_of(apps.begin(), apps.end(),
-                     [&](const App &a) { return a.id == storeReleases[storeDetail].id &&
-                                !updates.isIncomplete(a.id); }) &&
-        !updates.isQueued(UpdateService::storeJobId(storeReleases[storeDetail].id)) && !downloadState;
-    if (canInstall) {
+    const auto action = storeAction();
+    if (storeDetail >= 0 && action.first != StoreAction::busy) {
         layout.install = x;
-        x += 25 + textWidth(storeInstallLabel(), 15) + 30;
+        x += 25 + textWidth(action.second, 15) + 30;
     }
     if (storeGalleryPaths.size() > 2) {
         layout.gallery = x;
@@ -1108,7 +1136,8 @@ auto rebuildStoreFilter = [&]() {
     std::string category = storeCategories.empty() ? "all" : storeCategories[storeCategorySelected];
     for (size_t i = 0; i < storeReleases.size(); ++i) {
         const auto &r = storeReleases[i];
-        if (category != "all" && r.category != category)
+        if (category == "new" ? storeNewFrom.empty() || r.date < storeNewFrom
+                              : category != "all" && r.category != category)
             continue;
         if (needle.empty() || lowerSearchText(r.title).find(needle) != std::string::npos ||
             lowerSearchText(r.description).find(needle) != std::string::npos)
@@ -1147,6 +1176,12 @@ auto changeStoreCategory = [&](int direction) {
 Uint32 lastImeHeartbeat = 0, lastImeFrameHeartbeat = 0;
 bool lastImeVisible = false;
 auto startStoreSearchInput = [&](const char *trigger) {
+    // В новинках мало релизов, поэтому ищем по всему каталогу.
+    if (storeCategories[storeCategorySelected] == "new") {
+        storeCategorySelected = 1;
+        rebuildStoreFilter();
+        ensureStoreCategoryVisible();
+    }
     storeSearchFocused = true;
     storeKeyboardOpen = true;
     storeKeyboardSeen = false;

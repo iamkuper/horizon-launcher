@@ -90,7 +90,7 @@ if (fullResetRequested) {
                            "resume_selection.txt", "playtime.tsv", "play_session.txt",
                            "apps_cache.tsv", "meta_cache.tsv", "meta_check_time.txt", "self_update.tsv",
                            "store_versions.tsv", "performance.log", "build/update_resume.tsv",
-                           "build/update_queue.tsv"};
+                           "build/update_queue.tsv", "build/updates/declined.tsv"};
     for (const char *file : files)
         for (const char *suffix : {"", ".bak", ".tmp"})
             std::remove((std::string(file) + suffix).c_str());

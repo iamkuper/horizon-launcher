@@ -20,7 +20,50 @@ if (oledOff) {
         SDL_RenderClear(renderer);
     }
     // Анимация магазина перемещает логотип к центру и плавно проявляет градиентный фон.
-    if (storeIntroPhase == 1 || storeIntroPhase == 2) {
+    if (downloadsOpen) {
+        text(50, 26, russianUi ? "Загрузки" : "Downloads", 22, {245, 249, 252, 255}, true);
+        drawStatus(deviceStatus, !screenDimmed && settings.values[10]);
+        const auto tasks = downloadTasks();
+        if (tasks.empty())
+            text(50, downloadsTop + 10, russianUi ? "Загрузок нет" : "No downloads", 18,
+                 {215, 227, 237, 220});
+        const int first = downloadsFirstRow(), last = std::min((int)tasks.size(), first + downloadsRows);
+        for (int i = first; i < last; ++i) {
+            const DownloadTask &task = tasks[i];
+            const int y = downloadsTop + (i - first) * downloadsStep;
+            if (i == downloadsChoice)
+                roundRect(50, y, 860, 58, 7, {0, 0, 0, 105});
+            std::string state = taskState(task);
+            const bool loading = task.state == DownloadTask::downloading;
+            if (loading && task.total)
+                state = formatDownloadProgress(task.received, task.total, russianUi);
+            text(64, y + 11, fitTextToWidth(taskTitle(task), 18, 780 - textWidth(state, 15)), 18);
+            text(896 - textWidth(state, 15), y + 13, state, 15, {205, 224, 240, 230});
+            if (loading || task.state == DownloadTask::installing ||
+                task.state == DownloadTask::unpacking) {
+                roundRect(64, y + 44, 832, 5, 2, {4, 10, 18, 190});
+                if (loading && task.total) {
+                    const int fill = (int)std::min(832.0, 832.0 * (double)task.received / (double)task.total);
+                    if (fill > 0)
+                        roundRect(64, y + 44, fill, 5, 2, {65, 145, 255, 255});
+                } else {
+                    int offset = (int)((SDL_GetTicks() / 4u) % 1424u);
+                    roundRect(64 + (offset > 712 ? 1424 - offset : offset), y + 44, 120, 5, 2,
+                              {65, 145, 255, 255});
+                }
+            }
+        }
+        const DownloadsFooter footer = downloadsFooter(tasks);
+        auto hint = [&](int icon, int x, const std::string &label) {
+            buttonIcon(icon, x, 501, 18, 210);
+            text(x + 25, 501, label, 15, {230, 238, 244, 220});
+        };
+        if (footer.pause >= 0)
+            hint(1, footer.pause, taskPauseLabel(tasks[downloadsChoice]));
+        if (footer.cancel >= 0)
+            hint(5, footer.cancel, tr("Cancel"));
+        hint(4, footer.back, tr("Back"));
+    } else if (storeIntroPhase == 1 || storeIntroPhase == 2) {
         if (!storeIntroGradient)
             storeIntroGradient = createStoreIntroGradient();
         float t = std::min(1.f, (float)(SDL_GetTicks() - storeIntroStarted) / 580.f),
@@ -64,21 +107,10 @@ if (oledOff) {
                     date = formatStoreDate(release.date, russianUi);
         if (!date.empty())
             text(titleX, titleY + (titleCount - 1) * 28 + 39, date, 14, {193, 211, 225, 220});
-        bool installed =
-            storeInstalledIds.count(release.id) != 0 && !updates.isIncomplete(release.id);
-        std::string storeJob = UpdateService::storeJobId(release.id);
-        const UpdateProgress &storeProgress = frameUpdate;
-        bool queued = updates.isQueued(storeJob) || storePendingCards.count(storeJob);
-        bool downloading = storeProgress.id == storeJob && storeProgress.phase == 1;
-        bool installing =
-            storeProgress.id == storeJob && (storeProgress.phase == 2 || storeProgress.phase == 5);
-        std::string action =
-            installed ? (russianUi ? "Установлено" : "Installed")
-            : downloading || installing ? (russianUi ? "Идёт установка" : "Installing")
-            : queued ? (russianUi ? "В очереди" : "Queued")
-                     : storeInstallLabel();
-        bool actionBlocked =
-            installed || queued || downloading || installing || storeSpaceLow();
+        const auto primary = storeAction();
+        const std::string &action = primary.second;
+        const bool actionBlocked =
+            primary.first == StoreAction::busy || primary.first == StoreAction::noSpace;
         // Расширяем кнопку влево, сохраняя правый край в границах контента.
         int actionWidth = std::max(170, textWidth(action, 17) + 48);
         int actionX = 910 - actionWidth;
@@ -179,7 +211,7 @@ if (oledOff) {
         }
         if (footer.install >= 0) {
             buttonIcon(0, footer.install, 501, 18, 210);
-            text(footer.install + 25, 501, storeInstallLabel(), 15,
+            text(footer.install + 25, 501, action, 15,
                  {230, 238, 244, 220});
         }
         if (footer.gallery >= 0) {
@@ -454,7 +486,7 @@ if (oledOff) {
         text(x + 25, labelY, label, fontSize, {230, 238, 244, alpha});
     };
 
-    if (!settingsOpen && !storeOpen) {
+    if (!settingsOpen && !storeOpen && !downloadsOpen) {
         auto tabCategories = availableCategories();
         buttonIcon(2, tabStartX - 26, tabY + (tabH - 18) / 2, 18, 120);
         int tabsRight = tabStartX;
@@ -725,7 +757,7 @@ if (oledOff) {
         }
     }
 
-    if (settingsOpen) {
+    if (settingsOpen && !downloadsOpen) {
         if (aboutOpen) {
             text(50, 151, "Horizon", 34);
             wrappedText(
@@ -804,6 +836,18 @@ if (oledOff) {
         text(505, 326, russianUi ? "Отмена" : "Cancel", 16, {245, 249, 252, 255});
     }
 
+    const DownloadPlate plate = downloadPlate();
+    if (plate.box.w) {
+        const SDL_Rect &box = plate.box;
+        roundRect(box.x, box.y, box.w, box.h, 7, {7, 13, 20, 235});
+        text(box.x + 12, box.y + 6, plate.label, 13, {230, 238, 244, 240});
+        const int keyWidth = textWidth("SELECT", 10) + 12;
+        roundRect(box.x + box.w - keyWidth - 6, box.y + 6, keyWidth, 15, 4, {255, 255, 255, 40});
+        text(box.x + box.w - keyWidth, box.y + 7, "SELECT", 10, {215, 226, 235, 220});
+        const int fill = (int)((box.w - 12) * plate.ratio);
+        if (fill > 0)
+            rect(box.x + 6, box.y + box.h - 3, fill, 2, {65, 145, 255, 255});
+    }
     // Все уведомления выводим в правом нижнем углу поверх подсказок.
     if (SDL_GetTicks() < noticeUntil) {
         std::string label = fitTextToWidth(notice, 14, 420);

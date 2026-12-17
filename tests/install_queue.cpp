@@ -421,8 +421,15 @@ static void testCancel() {
     CHECK(!s.cancelDownload(next.id) && installs == installsBefore);
     std::vector<std::pair<std::string, bool>> done;
     CHECK(!s.takeCompleted(done));
+    // Отказ помнится после перезапуска, но не мешает следующей версии.
+    {
+        UpdateService later;
+        CHECK(later.start() && later.hasFailedUpdate(last));
+        CHECK(!later.hasFailedUpdate(app(last.id, "1.2")));
+        later.close();
+    }
     // Отмененное обновление можно поставить снова вручную.
-    CHECK(s.enqueue(last) && finish(s)[0].second);
+    CHECK(s.enqueue(last) && !s.hasFailedUpdate(last) && finish(s)[0].second);
     s.close();
     CHECK(UpdateService::loadPendingJobs().empty());
     // Загрузка магазина и файл VPK пользователя.
@@ -532,6 +539,35 @@ static void testCatalogEtag() {
     CHECK(readStoreCatalogEtag("catalog.tsv").empty());
 }
 
+static void testTaskList() {
+    reset();
+    UpdateService s;
+    CHECK(s.start() && s.tasks().empty());
+    App slow = app("SLOW00001", "1.1"), next = app("SLOW00002", "1.1"), last = app("GAME00003", "1.1");
+    CHECK(s.enqueue(slow) && s.enqueue(next) && s.enqueue(last));
+    CHECK(waitFor([&] { return s.downloadActive; }));
+    auto tasks = s.tasks();
+    CHECK(tasks.size() == 3 && tasks[0].id == slow.id && tasks[0].canPause && tasks[0].canCancel &&
+          tasks[0].state == DownloadTask::downloading && tasks[1].id == next.id &&
+          tasks[1].state == DownloadTask::waiting && !tasks[1].canPause && tasks[2].id == last.id);
+    CHECK(s.pauseDownload(slow.id) && waitFor([&] { return s.isManuallyPaused(slow.id); }));
+    tasks = s.tasks();
+    CHECK(tasks.back().id == slow.id && tasks.back().state == DownloadTask::paused);
+    s.cancelDownload(slow.id);
+    s.cancelDownload(last.id);
+    CHECK(waitFor([&] { return s.downloadActive && s.cancelDownload(next.id); }));
+    CHECK(waitFor([&] { return !s.busy(); }) && s.tasks().empty());
+    s.close();
+}
+
+static void testNewReleases() {
+    std::vector<StoreRelease> releases(12);
+    for (int i = 0; i < 12; ++i)
+        releases[i].date = i == 0 ? "2099-01-01" : "2026-03-04";
+    CHECK(storeNewSince(releases) == "2026-02-25");
+    CHECK(storeNewSince({}).empty());
+}
+
 int main() {
     UpdateService::testDownload = fakeDownload;
     UpdateService::testInstall = fakeInstall;
@@ -551,6 +587,8 @@ int main() {
     testFailedImageWaits();
     testWaitingQueueIsQuiet();
     testCatalogEtag();
+    testTaskList();
+    testNewReleases();
     testSelfUpdate();
     std::printf("%s\n", failures ? "install queue: FAIL" : "install queue: PASS");
     return failures ? 1 : 0;

@@ -72,6 +72,31 @@ static std::string formatStoreDate(const std::string &value, bool russian) {
     return std::to_string(day) + " " + (russian ? ru[month - 1] : en[month - 1]) + " " +
            std::to_string(year);
 }
+// Дата, начиная с которой релиз считается новинкой: неделя до свежих поступлений каталога.
+// Отсчитываем от десятой по новизне даты, чтобы одна ошибочная дата не опустошила раздел.
+static std::string storeNewSince(const std::vector<StoreRelease> &releases) {
+    std::vector<std::string> dates;
+    for (const auto &r : releases)
+        if (r.date.size() >= 10)
+            dates.push_back(r.date.substr(0, 10));
+    if (dates.empty())
+        return "";
+    size_t anchor = std::min<size_t>(9, dates.size() - 1);
+    std::nth_element(dates.begin(), dates.begin() + anchor, dates.end(), std::greater<std::string>());
+    std::tm day{};
+    if (std::sscanf(dates[anchor].c_str(), "%d-%d-%d", &day.tm_year, &day.tm_mon, &day.tm_mday) != 3)
+        return dates[anchor];
+    day.tm_year -= 1900;
+    day.tm_mon -= 1;
+    day.tm_mday -= 7;
+    day.tm_hour = 12;
+    day.tm_isdst = -1;
+    if (std::mktime(&day) == (time_t)-1)
+        return dates[anchor];
+    char value[16];
+    std::strftime(value, sizeof value, "%Y-%m-%d", &day);
+    return value;
+}
 // Приводит запись версии к единому отображаемому формату.
 static std::string formatStoreVersion(const std::string &value) {
     size_t start = 0;
@@ -98,7 +123,8 @@ static std::string formatStoreVersion(const std::string &value) {
     return start == value.size() ? "" : "v " + value.substr(start);
 }
 static std::string storeCategoryLabel(const std::string &value, bool russian) {
-    static const std::pair<const char *, const char *> labels[] = {{"all", "Все"},
+    static const std::pair<const char *, const char *> labels[] = {{"new", "Новинки"},
+                                                                   {"all", "Все"},
                                                                    {"customization", "Оформление"},
                                                                    {"demos", "Демо"},
                                                                    {"development", "Разработка"},

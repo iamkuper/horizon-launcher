@@ -68,7 +68,7 @@ static std::string tr(const std::string &value) {
         {"Configure", "Настроить"},
         {"Change category", "Изменить категорию"},
         {"Rename", "Переименовать"},
-        {"Size", "Вес"},
+        {"Size", "Размер"},
         {"Last launch", "Последний запуск"},
         {"Choose / Change", "Выбор / Изменение"},
         {"Select", "Выбрать"},

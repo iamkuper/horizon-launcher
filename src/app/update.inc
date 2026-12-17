@@ -515,7 +515,7 @@ if (pad) {
     stickY = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
 }
 #endif
-int context = settingsOpen || categoryPicker || configureOpen || uninstallConfirm || !cancelConfirmId.empty() || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
+int context = downloadsOpen || settingsOpen || categoryPicker || configureOpen || uninstallConfirm || !cancelConfirmId.empty() || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
                   ? 0
                   : (storeOpen ? 2 : 1);
 int direction = 0;

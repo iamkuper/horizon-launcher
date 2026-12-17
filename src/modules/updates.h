@@ -23,6 +23,15 @@ struct UpdateProgress {
     bool packageInstall = false;
 };
 
+// Строка экрана загрузок.
+struct DownloadTask {
+    enum State { downloading, installing, unpacking, waiting, paused };
+    std::string id, title;
+    State state = waiting;
+    uint64_t received = 0, total = 0;
+    bool canPause = false, canCancel = false;
+};
+
 // Ограничивает частоту публикации прогресса, сохраняя немедленное обновление
 // при первом событии и появлении известного размера файла.
 struct DownloadProgressThrottle {
@@ -194,6 +203,8 @@ struct UpdateService {
     std::string savedQueue;
     std::map<std::string, std::string> installedVersions;
     std::set<std::string> failedUpdates;
+    // Отмененные обновления: Title ID и версия. Автозагрузка ждет следующей версии даже после перезапуска.
+    std::map<std::string, std::string> declinedUpdates;
     // Установленные приложения без распакованных игровых данных, ключ: Title ID.
     std::map<std::string, UpdateJob> incomplete;
 #ifndef __vita__
@@ -490,6 +501,18 @@ struct UpdateService {
         for (const char *suffix : {".part", ".vpk", ".data.part", ".data.zip"})
             std::remove((base + suffix).c_str());
     }
+    static std::string declinedPath() {
+        return root() + "/declined.tsv";
+    }
+    // Вызывается под mutex.
+    void saveDeclined() {
+        std::string content;
+        for (const auto &entry : declinedUpdates)
+            content += entry.first + '\t' + entry.second + '\n';
+        makeDirectories(root());
+        if (!writeState(declinedPath(), content))
+            startupMark("update.declined.save_failed");
+    }
     // Вызывается под mutex, когда задание уже убрано из всех списков.
     void dropJob(const UpdateJob &job) {
         removePausedState(job.id);
@@ -499,7 +522,7 @@ struct UpdateService {
         removeDownloadFiles(job);
         // Автозагрузка не должна сразу начать отмененное обновление заново.
         if (!job.storeInstall && !job.packageInstall)
-            failedUpdates.insert(job.id + "\t" + job.version);
+            declinedUpdates[job.id] = job.version, saveDeclined();
         if (progress.id == job.id)
             progress = {};
         persistQueue();
@@ -1240,6 +1263,15 @@ struct UpdateService {
             if (loadResumeState(job, path) && path == incompletePath(job.packageId))
                 incomplete[job.packageId] = std::move(job);
         }
+        {
+            std::ifstream f = openState(declinedPath());
+            std::string line;
+            while (std::getline(f, line)) {
+                size_t split = line.find('\t');
+                if (split != std::string::npos && validId(line.substr(0, split)))
+                    declinedUpdates[line.substr(0, split)] = line.substr(split + 1);
+            }
+        }
         restored = loadPendingJobs();
         thread = SDL_CreateThread(run, "update-queue", this);
         return thread != nullptr;
@@ -1338,6 +1370,8 @@ struct UpdateService {
                     dataJobs.push_back(*it);
                 it = data || it->id == id ? jobs->erase(it) : it + 1;
             }
+        if (declinedUpdates.erase(id))
+            saveDeclined();
         UpdateJob resume;
         if (loadResumeState(resume) && resume.id == id)
             removeResumeState();
@@ -1405,12 +1439,15 @@ struct UpdateService {
         for (const auto &path : stale)
             removeTree(path);
     }
-    // Автоматическая очередь не повторяет выпуск, который не удалось установить в этом запуске.
+    // Автоматическая очередь не повторяет выпуск, который не удалось установить в этом запуске
+    // или который пользователь отменил.
     bool hasFailedUpdate(const App &a) {
         if (!mutex)
             return false;
         SDL_LockMutex(mutex);
-        bool failed = failedUpdates.count(a.id + "\t" + a.latestVersion) != 0;
+        auto declined = declinedUpdates.find(a.id);
+        bool failed = failedUpdates.count(a.id + "\t" + a.latestVersion) != 0 ||
+                      (declined != declinedUpdates.end() && declined->second == a.latestVersion);
         SDL_UnlockMutex(mutex);
         return failed;
     }
@@ -1437,6 +1474,8 @@ struct UpdateService {
                 SDL_UnlockMutex(mutex);
                 return true;
             }
+        if (declinedUpdates.erase(a.id))
+            saveDeclined();
         queue.push_back({a.id, a.title, a.latestVpkUrl, a.latestVersion, a.id,
                          haveCached ? cached : "", autoInstall, false});
         persistQueue();
@@ -1549,6 +1588,35 @@ struct UpdateService {
             SDL_CondBroadcast(cond);
         SDL_UnlockMutex(mutex);
     }
+    // Все незавершенные задания: текущее, очередь по порядку, затем поставленные на паузу.
+    std::vector<DownloadTask> tasks() {
+        std::vector<DownloadTask> out;
+        if (!mutex)
+            return out;
+        SDL_LockMutex(mutex);
+        if (active && (progress.phase == 1 || progress.phase == 2 || progress.phase == 5)) {
+            const bool loading = progress.phase == 1;
+            out.push_back({progress.id, progress.title,
+                           loading               ? DownloadTask::downloading
+                           : progress.phase == 2 ? DownloadTask::installing
+                                                 : DownloadTask::unpacking,
+                           progress.received, progress.total, loading && downloadActive,
+                           loading && downloadActive});
+        }
+        auto add = [&](const UpdateJob &job, DownloadTask::State state, bool canPause) {
+            if (std::none_of(out.begin(), out.end(),
+                             [&](const DownloadTask &task) { return task.id == job.id; }))
+                out.push_back({job.id, job.title, state, 0, 0, canPause, true});
+        };
+        for (const auto &job : queue)
+            add(job, DownloadTask::waiting, job.retryAt != 0);
+        for (const auto &job : restored)
+            add(job, DownloadTask::waiting, false);
+        for (const auto &job : manuallyPaused)
+            add(job, DownloadTask::paused, false);
+        SDL_UnlockMutex(mutex);
+        return out;
+    }
     // Отпечаток видимого состояния очереди. Если он не изменился, экран можно не перерисовывать.
     // working сообщает, что сейчас идет загрузка или установка и на экране есть анимация.
     size_t uiState(bool &working) {
@@ -1559,6 +1627,8 @@ struct UpdateService {
         working = active && (progress.phase == 1 || progress.phase == 2 || progress.phase == 5);
         std::string state = progress.id + ' ' + std::to_string(progress.phase) + (active ? "+" : "-");
         for (const auto &job : queue)
+            state += '\n' + job.id;
+        for (const auto &job : restored)
             state += '\n' + job.id;
         state += "\n|";
         for (const auto &job : manuallyPaused)

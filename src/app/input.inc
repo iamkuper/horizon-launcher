@@ -179,7 +179,7 @@ auto handleStoreEvent = [&](const SDL_Event &e, bool &redraw) {
             else if (k == SDLK_x)
                 cancelStoreDownload();
             else if (k == SDLK_RETURN || k == SDLK_SPACE)
-                installStoreDetail();
+                storePrimaryAction();
         } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
             auto b = e.cbutton.button;
             if (b == SDL_CONTROLLER_BUTTON_B) {
@@ -189,7 +189,7 @@ auto handleStoreEvent = [&](const SDL_Event &e, bool &redraw) {
             else if (b == SDL_CONTROLLER_BUTTON_X)
                 cancelStoreDownload();
             else if (b == SDL_CONTROLLER_BUTTON_A)
-                installStoreDetail();
+                storePrimaryAction();
             else if (b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER ||
                      b == SDL_CONTROLLER_BUTTON_DPAD_LEFT)
                 moveStoreGallery(-1);
@@ -221,14 +221,14 @@ auto handleStoreEvent = [&](const SDL_Event &e, bool &redraw) {
                     closeStoreDetail();
                 else if (footer.install >= 0 && x >= footer.install &&
                          x < footer.install + 25 +
-                                 textWidth(storeInstallLabel(), 15))
-                    installStoreDetail();
+                                 textWidth(storeAction().second, 15))
+                    storePrimaryAction();
                 else if (footer.gallery >= 0 && x >= footer.gallery &&
                          x < footer.gallery + 50 +
                                  textWidth(russianUi ? "Скриншоты" : "Screenshots", 15))
                     moveStoreGallery(x < footer.gallery + 24 ? -1 : 1);
             } else if (e.button.y >= 76 && e.button.y < 150 && x >= 690)
-                installStoreDetail();
+                storePrimaryAction();
         }
         redraw = true;
         return;
@@ -617,6 +617,70 @@ auto handleConfigureEvent = [&](const SDL_Event &e) {
     }
 };
 
+auto handleDownloadsEvent = [&](const SDL_Event &e) {
+    if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+        auto key = e.key.keysym.sym;
+        if (key == SDLK_ESCAPE || key == SDLK_TAB)
+            downloadsOpen = false;
+        else if (key == SDLK_UP || key == SDLK_DOWN)
+            downloadsMove(key == SDLK_UP ? -1 : 1);
+        else if (key == SDLK_p)
+            downloadsPause();
+        else if (key == SDLK_x)
+            downloadsCancel();
+    } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
+        auto button = e.cbutton.button;
+        if (button == SDL_CONTROLLER_BUTTON_B || button == SDL_CONTROLLER_BUTTON_BACK)
+            downloadsOpen = false;
+        else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP || button == SDL_CONTROLLER_BUTTON_DPAD_DOWN)
+            downloadsMove(button == SDL_CONTROLLER_BUTTON_DPAD_UP ? -1 : 1);
+        else if (button == SDL_CONTROLLER_BUTTON_Y)
+            downloadsPause();
+        else if (button == SDL_CONTROLLER_BUTTON_X)
+            downloadsCancel();
+    } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
+        const auto tasks = downloadTasks();
+        const int x = e.button.x, y = e.button.y;
+        if (y >= 490) {
+            const DownloadsFooter footer = downloadsFooter(tasks);
+            auto hit = [&](int from, const std::string &label) {
+                return from >= 0 && x >= from && x < from + 25 + textWidth(label, 15);
+            };
+            if (footer.pause >= 0 && hit(footer.pause, taskPauseLabel(tasks[downloadsChoice])))
+                downloadsPause();
+            else if (hit(footer.cancel, tr("Cancel")))
+                downloadsCancel();
+            else if (hit(footer.back, tr("Back")))
+                downloadsOpen = false;
+        } else if (y >= downloadsTop && y < downloadsTop + downloadsRows * downloadsStep) {
+            const int row = downloadsFirstRow() + (y - downloadsTop) / downloadsStep;
+            if (row < (int)tasks.size()) {
+                downloadsChoice = row;
+                downloadsSelected = tasks[row].id;
+            }
+        }
+    }
+};
+auto openDownloads = [&]() {
+    keyRepeat.direction = padRepeat.direction = 0;
+    storeNavRepeat = storeCategoryRepeat = 0;
+    downloadsSelected.clear();
+    downloadsChoice = 0;
+    downloadsOpen = true;
+};
+// Открывает экран загрузок по Select или нажатию на плашку.
+auto opensDownloads = [&](const SDL_Event &e) {
+    if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK)
+        return downloadsAvailable();
+    if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym == SDLK_TAB)
+        return downloadsAvailable();
+    if (e.type != SDL_MOUSEBUTTONUP || e.button.button != SDL_BUTTON_LEFT)
+        return false;
+    const SDL_Point point{e.button.x, e.button.y};
+    const SDL_Rect box = downloadPlate().box;
+    return SDL_PointInRect(&point, &box) == SDL_TRUE;
+};
+
 auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
     if (e.type == SDL_APP_TERMINATING || e.type == SDL_QUIT ||
         (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE)) {
@@ -678,6 +742,10 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
         handleConfirmEvent(e, confirmCancelDownload, [&] { cancelConfirmId.clear(); });
     else if (uninstallConfirm)
         handleConfirmEvent(e, confirmUninstall, [&] { uninstallConfirm = false; });
+    else if (downloadsOpen)
+        handleDownloadsEvent(e);
+    else if (opensDownloads(e))
+        openDownloads();
     else if (configureOpen || renameOpen)
         handleConfigureEvent(e);
     else if (settingsOpen)
