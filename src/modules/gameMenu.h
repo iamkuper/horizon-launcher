@@ -1,15 +1,15 @@
 #pragma once
 
-// Меню поверх игры: «Продолжить», «Закрыть игру», «LiveArea».
+// Меню поверх игры: «Продолжить» и «Закрыть игру».
 // Рисуется поверх последнего кадра игры, который затемняется на 85%.
 struct GameMenu {
-    enum Item { resume, closeGame, liveArea, itemCount };
+    enum Item { resume, closeGame, itemCount };
     static constexpr Uint8 shade = 217; // 85% от 255.
     static constexpr int coverSize = 128, itemW = 320, itemH = 46, itemGap = 6;
 
     static const char *label(int item) {
-        static const char *ru[] = {"Продолжить", "Закрыть игру", "LiveArea"};
-        static const char *en[] = {"Resume", "Close game", "LiveArea"};
+        static const char *ru[] = {"Продолжить", "Закрыть игру"};
+        static const char *en[] = {"Resume", "Close game"};
         return (russianUi ? ru : en)[item];
     }
 
@@ -20,16 +20,16 @@ struct GameMenu {
 
     static void draw(const std::string &title, SDL_Texture *cover, int selected) {
         rect(0, 0, screenWidth, screenHeight, {0, 0, 0, shade});
-        const SDL_Rect box{(screenWidth - coverSize) / 2, 72, coverSize, coverSize};
+        const SDL_Rect box{(screenWidth - coverSize) / 2, 98, coverSize, coverSize};
         if (cover)
             SDL_RenderCopy(renderer, cover, nullptr, &box);
         else
             rect(box.x, box.y, box.w, box.h, {40, 52, 64, 255});
-        centered(218, fitTextToWidth(title, 24, 760), 24, {245, 249, 252, 255}, true);
+        centered(244, fitTextToWidth(title, 24, 760), 24, {245, 249, 252, 255}, true);
 
         const int x = (screenWidth - itemW) / 2;
         for (int i = 0; i < itemCount; ++i) {
-            const int y = 284 + i * (itemH + itemGap);
+            const int y = 310 + i * (itemH + itemGap);
             const bool active = i == selected;
             if (active)
                 roundRect(x, y, itemW, itemH, itemH / 2, {211, 228, 239, 58});
@@ -38,7 +38,7 @@ struct GameMenu {
         }
         // Игра закрывается сразу, поэтому предупреждаем до нажатия.
         if (selected == closeGame)
-            centered(450, russianUi ? "Несохраненный прогресс будет потерян"
+            centered(424, russianUi ? "Несохраненный прогресс будет потерян"
                                     : "Unsaved progress will be lost", 14, {230, 238, 244, 190});
 
         const std::string choose = russianUi ? "Выбрать" : "Select",
