@@ -176,7 +176,7 @@ auto handleSettingsEvent = [&](const SDL_Event &e, bool &redraw) {
                 settingsChoice = item;
                 int row = selectedSetting();
                 if (row == 12 || row == 13 || row == 14 || row == 19 || row == 20 || row == 21 ||
-                    row == 25 || row == 27 || row == 26)
+                    row == 22 || row == 23 || row == 25 || row == 26)
                     changeSetting(1);
             }
         }

@@ -192,8 +192,8 @@ struct UpdateService {
     bool pauseSaveFailed = false;
     std::atomic<bool> pauseRequested{false};
     std::atomic<bool> manualPauseRequested{false};
-    // Автоматические загрузки ждут зарядки.
-    std::atomic<bool> automaticHeld{false};
+    // Автоматическая загрузка или установка ждет зарядки.
+    std::atomic<bool> automaticHeld{false}, installHeld{false};
     std::string manualPauseId;
     // Загрузка, которую нужно не приостановить, а отменить.
     std::string cancelId;
@@ -1207,7 +1207,9 @@ struct UpdateService {
                     SDL_UnlockMutex(self->mutex);
                     continue;
                 }
-                if (ok && job.localPath.empty() && !job.autoInstall) {
+                if (ok && ((job.localPath.empty() && !job.autoInstall) ||
+                           (job.automatic && self->installHeld))) {
+                    // Файл остается на карте и ждет установки.
                     setProgress(self, {job.id, job.title, fileSize(vpk), fileSize(vpk), 4, false});
                     continue;
                 }
@@ -1331,13 +1333,18 @@ struct UpdateService {
         SDL_UnlockMutex(mutex);
     }
     // Убирает автоматические задания без зарядки. Активную загрузку прервет ее сетевой поток.
-    void holdAutomatic(bool hold) {
-        if (!mutex || automaticHeld.exchange(hold) == hold || !hold)
+    void holdAutomatic(bool download, bool install) {
+        if (!mutex || (automaticHeld == download && installHeld == install))
             return;
+        automaticHeld = download;
+        installHeld = install;
         SDL_LockMutex(mutex);
         for (auto *jobs : {&restored, &queue})
             jobs->erase(std::remove_if(jobs->begin(), jobs->end(),
-                                       [](const UpdateJob &job) { return job.automatic; }),
+                                       [&](const UpdateJob &job) {
+                                           return job.automatic &&
+                                                  (job.localPath.empty() ? download : install);
+                                       }),
                         jobs->end());
         persistQueue();
         SDL_CondBroadcast(cond);

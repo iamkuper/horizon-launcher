@@ -1172,14 +1172,19 @@ if (SDL_TICKS_PASSED(now, nextStatusUpdate)) {
 #endif
 }
 
-// Сняли с зарядки: автоматические загрузки останавливаем. Поставили обратно: продолжаем.
+// Сняли с зарядки: автоматические загрузки и установки останавливаем. Поставили обратно: продолжаем.
 if (firstDeviceStatusLogged)
-    updates.holdAutomatic(settings.autoUpdateOnCharge && !deviceStatus.powerOnline);
+    updates.holdAutomatic(
+        settings.autoDownloadUpdates == autoOnCharge && !deviceStatus.powerOnline,
+        settings.autoInstallUpdates == autoOnCharge && !deviceStatus.powerOnline);
 {
-    // Пока открыты настройки, режим еще могут перебирать.
-    static bool autoUpdatesOpen = false;
-    const bool open = autoUpdatesAllowed() && pausedDownloadsRestored && !settingsOpen;
-    if (open && !autoUpdatesOpen)
+    // Пока открыты настройки, значения еще могут перебирать.
+    static int autoUpdatesOpen = 0;
+    const int open = pausedDownloadsRestored && !settingsOpen && deviceStatus.network == 1
+                         ? (autoUpdateAllowed(settings.autoDownloadUpdates) ? 1 : 0) |
+                               (autoUpdateAllowed(settings.autoInstallUpdates) ? 2 : 0)
+                         : 0;
+    if (open & ~autoUpdatesOpen)
         queueAvailableUpdates();
     autoUpdatesOpen = open;
 }

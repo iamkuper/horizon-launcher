@@ -715,18 +715,20 @@ if (testStorePreview) {
 #ifndef __vita__
 deviceStatus = readDeviceStatus();
 #endif
-auto autoUpdatesAllowed = [&]() {
-    return settings.autoDownloadUpdates && deviceStatus.network == 1 &&
-           (!settings.autoUpdateOnCharge || deviceStatus.powerOnline);
+auto autoUpdateAllowed = [&](int mode) {
+    return mode == autoOn || (mode == autoOnCharge && deviceStatus.powerOnline);
 };
 auto queueAvailableUpdates = [&]() {
-    if (!autoUpdatesAllowed())
+    const bool download = autoUpdateAllowed(settings.autoDownloadUpdates),
+               install = autoUpdateAllowed(settings.autoInstallUpdates);
+    // Пока открыты настройки, ждем: после выхода из них проверка повторится.
+    if (settingsOpen || deviceStatus.network != 1 || (!download && !install))
         return;
     for (const App &app : apps)
-        if (hasAvailableUpdate(app) && !app.latestVpkUrl.empty() &&
-            !updates.hasFailedUpdate(app) &&
-            (!updates.hasDownloadedUpdate(app) || settings.autoInstallUpdates))
-            updates.enqueue(app, settings.autoInstallUpdates, true);
+        if (hasAvailableUpdate(app) && !app.latestVpkUrl.empty() && !updates.hasFailedUpdate(app) &&
+            (updates.hasDownloadedUpdate(app) ? install : download))
+            // Разрешена ли установка, очередь проверит еще раз, когда файл скачается.
+            updates.enqueue(app, settings.autoInstallUpdates != autoOff, true);
 };
 if (settings.values[8] && deviceStatus.network == 1)
     ftp.update(deviceStatus);
@@ -937,7 +939,7 @@ auto changeSetting = [&](int direction) {
             startupLog.mark("ftp.setting.change.done");
         }
         lastInput = SDL_GetTicks();
-    } else if ((row >= 15 && row <= 18) || row == 25 || row == 27) {
+    } else if ((row >= 15 && row <= 18) || row == 25 || row == 22 || row == 23) {
         Settings updated = settings;
         if (row == 15)
             updated.hideSystemApps = (updated.hideSystemApps + direction + 2) % 2;
@@ -950,7 +952,7 @@ auto changeSetting = [&](int direction) {
         else if (row == 18)
             updated.hideEmptyCategories = (updated.hideEmptyCategories + direction + 2) % 2;
         else {
-            setUpdateMode(updated, (updateMode(updated) + direction + updateModeCount) % updateModeCount);
+            changeAutoUpdate(updated, row, direction);
         }
         if (!saveSettings(settingsPath, updated)) {
             announce("Could not save settings");
@@ -967,7 +969,7 @@ auto changeSetting = [&](int direction) {
             }
             layoutReset = true;
         }
-        if (row == 27 && settings.autoDownloadUpdates && metaAsync &&
+        if ((row == 22 || row == 23) && settings.autoDownloadUpdates && metaAsync &&
             deviceStatus.network == 1 && !metaSync.isBusy()) {
             nextMetaSyncAt = SDL_GetTicks() + 15u * 60u * 1000u;
             lastMetaSyncTime = (int64_t)time(nullptr);

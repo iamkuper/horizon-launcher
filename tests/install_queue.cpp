@@ -378,11 +378,15 @@ static void testSelfUpdate() {
 static void testChargingOnly() {
     reset();
     Settings settings;
-    for (int mode = 0; mode < updateModeCount; ++mode) {
-        setUpdateMode(settings, mode);
-        CHECK(updateMode(settings) == mode);
-        CHECK(saveSettings("mode.txt", settings) && updateMode(readSettings("mode.txt")) == mode);
-    }
+    changeAutoUpdate(settings, 23, -1);
+    CHECK(settings.autoInstallUpdates == autoOnCharge && settings.autoDownloadUpdates == autoOnCharge);
+    changeAutoUpdate(settings, 22, -1);
+    CHECK(settings.autoDownloadUpdates == autoOn && settings.autoInstallUpdates == autoOnCharge);
+    CHECK(saveSettings("mode.txt", settings));
+    CHECK(readSettings("mode.txt").autoDownloadUpdates == autoOn &&
+          readSettings("mode.txt").autoInstallUpdates == autoOnCharge);
+    changeAutoUpdate(settings, 22, -1);
+    CHECK(settings.autoDownloadUpdates == autoOff && settings.autoInstallUpdates == autoOff);
     UpdateService s;
     CHECK(s.start());
     App slow = app("SLOW00001", "1.1"), waiting = app("AUTO00001", "1.1"),
@@ -392,7 +396,7 @@ static void testChargingOnly() {
     CHECK(s.enqueue(waiting, true, true) && s.enqueue(taken, true, true) && s.enqueue(manual));
     // Обновление, запрошенное вручную, зарядки не ждет.
     CHECK(s.enqueue(taken));
-    s.holdAutomatic(true);
+    s.holdAutomatic(true, true);
     std::vector<std::pair<std::string, bool>> results, part;
     CHECK(waitFor([&] {
         if (s.takeCompleted(part))
@@ -404,8 +408,13 @@ static void testChargingOnly() {
     // Скачанная часть сохраняется, после подключения задание можно поставить снова.
     CHECK(UpdateService::fileSize(UpdateService::updateBase(slow.id, "1.1") + ".part") > 0);
     CHECK(!s.hasFailedUpdate(slow) && UpdateService::loadPendingJobs().empty());
-    s.holdAutomatic(false);
-    CHECK(s.enqueue(waiting, true, true) && finish(s)[0].second);
+    // Скачивать можно всегда, а установка ждет зарядки.
+    s.holdAutomatic(false, true);
+    installs = 0;
+    CHECK(s.enqueue(waiting, true, true) && waitFor([&] { return !s.busy(); }));
+    CHECK(installs == 0 && s.hasDownloadedUpdate(waiting));
+    s.holdAutomatic(false, false);
+    CHECK(s.enqueue(waiting, true, true) && finish(s)[0].second && installs == 1);
     s.close();
     UpdateJob job;
     UpdateJob source{"AUTO00001", "t", "https://x/y", "1", "AUTO00001"};
