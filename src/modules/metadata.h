@@ -369,6 +369,14 @@ struct StoreVersionOverrides {
         saveLocked();
         SDL_UnlockMutex(mutex);
     }
+    void forget(const std::string &id) {
+        if (!mutex)
+            return;
+        SDL_LockMutex(mutex);
+        if (items.erase(id))
+            saveLocked();
+        SDL_UnlockMutex(mutex);
+    }
     // Выбираем версию для отображения с учётом версии в SFO.
     std::string effective(const std::string &id, const std::string &sfoVersion) {
         if (!mutex)

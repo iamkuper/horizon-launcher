@@ -371,6 +371,22 @@ static void testUninstallRules() {
     CHECK(waitFor([&] { return s.hasDownloadedUpdate(a) && s.hasDownloadedUpdate(b) && !s.busy(); }));
     s.forget(a.id);
     CHECK(!s.hasDownloadedUpdate(a) && s.hasDownloadedUpdate(b));
+    // Обновление на паузе, невосстановленное обновление и докачка данных не должны вернуть приложение.
+    UpdateJob paused{a.id, a.title, "https://example.invalid/a", "1.1", a.id};
+    UpdateJob waiting = paused;
+    UpdateJob data{UpdateService::storeJobId(a.id), a.title, "https://example.invalid/a", "1.0", a.id};
+    data.storeInstall = true;
+    data.stage = 2;
+    UpdateJob other{b.id, b.title, "https://example.invalid/b", "1.1", b.id};
+    SDL_LockMutex(s.mutex);
+    s.manuallyPaused = {paused, data};
+    s.restored = {waiting, other};
+    SDL_UnlockMutex(s.mutex);
+    s.forget(a.id);
+    std::vector<UpdateJob> gone;
+    CHECK(s.manuallyPaused.empty() && s.restored.size() == 1 && s.restored[0].id == b.id);
+    CHECK(s.takeCancelled(gone) && gone.size() == 1 && gone[0].id == data.id);
+    s.restored.clear();
     s.close();
 }
 

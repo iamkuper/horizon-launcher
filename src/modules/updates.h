@@ -1324,14 +1324,26 @@ struct UpdateService {
         SDL_UnlockMutex(mutex);
         return false;
     }
-    // Убирает остатки загрузок удаленного приложения.
+    // Убирает остатки загрузок удаленного приложения: его обновления и докачку игровых данных.
+    // Иначе отложенное обновление поставило бы приложение заново.
     void forget(const std::string &id) {
         if (!mutex)
             return;
         SDL_LockMutex(mutex);
-        manuallyPaused.erase(std::remove_if(manuallyPaused.begin(), manuallyPaused.end(),
-                                            [&](const UpdateJob &job) { return job.id == id; }),
-                             manuallyPaused.end());
+        std::vector<UpdateJob> dataJobs;
+        for (auto *jobs : {&restored, &manuallyPaused, &queue})
+            for (auto it = jobs->begin(); it != jobs->end();) {
+                const bool data = it->storeInstall && it->packageId == id && it->stage == 2;
+                if (data && !containsJob(dataJobs, it->id))
+                    dataJobs.push_back(*it);
+                it = data || it->id == id ? jobs->erase(it) : it + 1;
+            }
+        UpdateJob resume;
+        if (loadResumeState(resume) && resume.id == id)
+            removeResumeState();
+        persistQueue();
+        for (const auto &job : dataJobs)
+            dropJob(job);
         SDL_UnlockMutex(mutex);
         removePausedState(id);
         if (isIncomplete(id))

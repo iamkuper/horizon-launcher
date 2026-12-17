@@ -561,12 +561,19 @@ auto changeSetting = [&](int direction) {
             return;
         }
 #ifdef __vita__
+        // Установку прерывать нельзя, а загрузка сохранит состояние и продолжится после перезапуска.
+        if (!updates.pauseForLaunch()) {
+            updates.resumeAfterLaunchFailure();
+            announce("Wait for update to finish");
+            return;
+        }
         if (coverAsync)
             coverLoader.pauseAndWait();
         clocks.restore();
         ftp.stop();
         int result = sceAppMgrLoadExec("app0:eboot.bin", nullptr, nullptr);
         if (result < 0) {
+            updates.resumeAfterLaunchFailure();
             if (coverAsync)
                 coverLoader.resume();
             announce("Could not restart Horizon");

@@ -714,15 +714,18 @@ if (downloadsRestoreNotBefore && SDL_TICKS_PASSED(SDL_GetTicks(), downloadsResto
 }
 std::vector<std::pair<std::string, bool>> updateResults;
 // После успешной установки переносим иконку в кеш установленного приложения, очищаем временные файлы и обновляем сведения библиотеки.
+bool deletionFinished = false;
 {
     std::string removedId;
     bool removed = false;
     if (uninstaller.take(removedId, removed)) {
         if (removed) {
             updates.forget(removedId);
+            storeVersions.forget(removedId);
             if (libAsync)
                 libLoader.request(library, effectiveCachePath, true);
         }
+        deletionFinished = true;
         announce(removed ? "Application deleted" : "Could not delete application");
         redraw = true;
     }
@@ -733,7 +736,8 @@ if (updates.takeCancelled(cancelledJobs)) {
         if (job.storeInstall)
             removeStoreCard(job.id);
     storageInfo = readStorageInfo();
-    announce("Download cancelled");
+    if (!deletionFinished)
+        announce("Download cancelled");
     redraw = true;
 }
 if (updates.takeCompleted(updateResults)) {
@@ -1051,8 +1055,10 @@ if (coverAsync && !libScanning && !screenDimmed && (Uint32)(now - lastInput) >= 
 // Фоновые операции и питание от сети удерживают систему от автосна.
 const Uint32 sleepDelays[] = {0, 60000, 180000, 300000, 600000, 900000};
 #ifdef __vita__
+// Без сети очередь только ждет, поэтому она не должна разряжать батарею.
+bool queueNeedsPower = updatesWorking || (updates.busy() && deviceStatus.network == 1);
 bool preventSystemSleep = textEntryActive || deviceStatus.powerOnline ||
-                          (updates.busy() && !systemUiPausedDownloads) || ftpActivity;
+                          (queueNeedsPower && !systemUiPausedDownloads) || ftpActivity;
 if (preventSystemSleep && !powerSleepLock) {
     powerSleepLock = sceKernelPowerLock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND) >= 0;
 } else if (!preventSystemSleep && powerSleepLock) {
