@@ -25,3 +25,4 @@ HorizonCover:
       syscall: true
       functions:
         - horizonLaunchCover
+        - horizonQuiet

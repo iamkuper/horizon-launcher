@@ -178,8 +178,8 @@ auto handleSettingsEvent = [&](const SDL_Event &e, bool &redraw) {
         int mx = e.button.x, my = e.button.y;
         (void)mx;
         if (settingsPage == 0) {
-            if (my >= 140 && my < 140 + settingsGroupCount * 48) {
-                int item = (my - 140) / 48;
+            if (my >= settingsTop && my < settingsTop + settingsGroupCount * 48) {
+                int item = (my - settingsTop) / 48;
                 settingsChoice = item;
                 settingsGroupChoice = item;
                 settingsPage = item + 1;
@@ -187,8 +187,8 @@ auto handleSettingsEvent = [&](const SDL_Event &e, bool &redraw) {
             }
         } else {
             const SettingGroup &group = settingsGroups[settingsPage - 1];
-            if (my >= 145 && my < 145 + group.count * 58) {
-                int item = (my - 145) / 58;
+            if (my >= settingsTop && my < settingsTop + group.count * 58) {
+                int item = (my - settingsTop) / 58;
                 settingsChoice = item;
                 int row = selectedSetting();
                 if (row == 12 || row == 13 || row == 28 || row == 14 || row == 19 || row == 20 || row == 21 ||

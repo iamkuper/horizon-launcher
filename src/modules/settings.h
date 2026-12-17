@@ -4,6 +4,8 @@
 
 static constexpr int settingsCount = 12;
 static constexpr int menuRows = 16;
+// Верхний край первой строки на экранах настроек.
+static constexpr int settingsTop = 88;
 // Значения autoDownloadUpdates и autoInstallUpdates.
 enum AutoUpdate { autoOff, autoOn, autoOnCharge };
 struct Settings {

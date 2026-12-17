@@ -274,9 +274,15 @@ static int work(SceSize size, void *data) {
     (void)size;
     (void)data;
     const unsigned started = ticks();
+    // Horizon откроется сам: звуки LiveArea до этого не нужны.
+    const int quiet = exists(BOOT) && coverLoaded() && horizonLinked((const void *)horizonQuiet);
+    if (quiet)
+        note("quiet", horizonQuiet(40000));
     // Пока приставка загружается, кнопку ловим здесь: в module_start она может еще не читаться.
     while (running && ticks() - started < skipWindow) {
         if (skipHeld()) {
+            if (quiet)
+                horizonQuiet(0);
             sceIoRemove(STARTING);
             note("skipped by button", 0);
             return 0;
@@ -314,8 +320,12 @@ static int work(SceSize size, void *data) {
                 in.cancel = skipHeld();
                 if (bootStep(&boot, &in, now))
                     note("start at boot", sceAppMgrLaunchAppByUri(0x20000, "psgm:play?titleid=" HORIZON));
-                else if (boot.done)
+                else if (boot.done) {
                     note("start at boot done", in.horizon);
+                    // Анимация запуска еще идет, ее звук тоже убираем.
+                    if (quiet)
+                        horizonQuiet(in.horizon ? 3000 : 0);
+                }
             }
             const int closing = logic.state >= returnPlaying && !in.game;
             in.cancel = closing && skipHeld();
@@ -365,6 +375,8 @@ static int work(SceSize size, void *data) {
                                                             : 500 * 1000);
     }
     menuUnlock();
+    if (quiet)
+        horizonQuiet(0);
     if (home)
         homeStep(0);
     if (armed)
@@ -389,7 +401,7 @@ int module_start(SceSize size, const void *data) {
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     sceIoMkdir(FOLDER, 0777);
-    writeFile(LOG, "Horizon Return 10\n", SCE_O_TRUNC);
+    writeFile(LOG, "Horizon Return 11\n", SCE_O_TRUNC);
     writeFile(STARTING, "1", SCE_O_TRUNC);
     // Без защитного файла не работаем.
     if (!exists(STARTING))

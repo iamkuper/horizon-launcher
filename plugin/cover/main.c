@@ -15,9 +15,12 @@
 #include "cover.h"
 #include "menu.h"
 
-enum { maxLimitMs = 10000, appSettleUs = 4000000 };
+enum { maxQuietMs = 40000, maxLimitMs = 10000, appSettleUs = 4000000 };
 
-static tai_hook_ref_t frameRef;
+static tai_hook_ref_t frameRef, soundRef;
+static SceUID soundHook = -1;
+static volatile SceInt64 quietUntil;
+static int (*soundConfig)(int port, int type);
 static SceUID frameHook = -1, eventHandler = -1;
 static volatile SceUID shell, game, gameGuid;
 static volatile int hidden, launching; // launching: ждем кадров игры, а не Horizon.
@@ -275,6 +278,41 @@ static int hookFrame(int head, int index, const SceDisplayFrameBuf *frame, int s
     return TAI_CONTINUE(int, frameRef, head, index, frame, sync);
 }
 
+// Звук LiveArea. Кусок не выводим, а ждем столько, сколько он звучал бы: оболочка идет в своем
+// темпе. Звук игр и других приложений не трогаем.
+static int hookSound(int port, const void *data) {
+    if (data && shell && ksceKernelGetProcessId() == shell) {
+        const SceInt64 now = ksceKernelGetSystemTimeWide();
+        if ((hidden && now < until) || now < quietUntil) {
+            const int length = soundConfig ? soundConfig(port, 0) : 0;
+            const int rate = soundConfig ? soundConfig(port, 1) : 0;
+            unsigned wait = 5333; // 256 отсчетов при 48 кГц.
+            if (length > 0 && length <= 65536 && rate >= 8000 && rate <= 48000)
+                wait = (unsigned)length * 1000u / ((unsigned)rate / 1000u);
+            ksceKernelDelayThread(wait < 100000 ? wait : 100000);
+            return 0;
+        }
+    }
+    return TAI_CONTINUE(int, soundRef, port, data);
+}
+
+static void installSound(void) {
+    uintptr_t address = 0;
+    if (soundHook >= 0)
+        return;
+    if (module_get_export_func(KERNEL_PID, "SceAudio", 0x438BB957, 0x9C8EDAEA, &address) >= 0)
+        soundConfig = (int (*)(int, int))address;
+    soundHook = taiHookFunctionExportForKernel(KERNEL_PID, &soundRef, "SceAudio", 0x438BB957,
+                                               0x02DB3F5F, hookSound);
+}
+
+static int installQuiet(SceSize size, void *data) {
+    (void)size;
+    (void)data;
+    installSound();
+    return 0;
+}
+
 static int gameClosed(SceUID pid, SceProcEventInvokeParam1 *event, int unknown) {
     (void)event;
     (void)unknown;
@@ -300,6 +338,7 @@ static int install(SceSize size, void *data) {
                                                0x16466675, hookFrame);
     if (frameHook >= 0)
         eventHandler = ksceKernelRegisterProcEventHandler("horizon_cover", &events, 0);
+    installSound();
     installMenu();
     return 0;
 }
@@ -485,6 +524,24 @@ int horizonLaunchCover(int limitMs) {
     return result;
 }
 
+int horizonQuiet(int limitMs) {
+    int state, result = -1;
+    ENTER_SYSCALL(state);
+    const SceUID caller = ksceKernelGetProcessId();
+    if (!shell)
+        shell = caller;
+    if (caller == shell) {
+        if (limitMs > 0 && soundHook < 0)
+            runInstall(installQuiet);
+        if (limitMs > maxQuietMs)
+            limitMs = maxQuietMs;
+        quietUntil = limitMs > 0 ? ksceKernelGetSystemTimeWide() + (SceInt64)limitMs * 1000 : 0;
+        result = soundHook < 0 ? soundHook : 0;
+    }
+    EXIT_SYSCALL(state);
+    return result;
+}
+
 void _start() __attribute__((weak, alias("module_start")));
 int module_start(SceSize size, const void *data) {
     (void)size;
@@ -508,5 +565,7 @@ int module_stop(SceSize size, const void *data) {
         ksceKernelUnregisterProcEventHandler(eventHandler);
     if (frameHook >= 0)
         taiHookReleaseForKernel(frameHook, frameRef);
+    if (soundHook >= 0)
+        taiHookReleaseForKernel(soundHook, soundRef);
     return SCE_KERNEL_STOP_SUCCESS;
 }

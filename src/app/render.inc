@@ -906,7 +906,7 @@ if (oledOff) {
         } else {
             if (settingsPage == 0) {
                 for (int i = 0; i < settingsGroupCount; i++) {
-                    int y = 140 + i * 48;
+                    int y = settingsTop + i * 48;
                     if (i == settingsChoice)
                         roundRect(34, y, 892, 42, 7, {0, 0, 0, 105});
                     text(50, y + 8, tr(settingsGroups[i].name), 19);
@@ -918,7 +918,7 @@ if (oledOff) {
                 const SettingGroup &group = settingsGroups[settingsPage - 1];
                 // Текст занимает всю ширину контента, подсветка выступает за него на 16 точек.
                 for (int i = 0; i < group.count; i++) {
-                    int y = 145 + i * 58, row = group.rows[i];
+                    int y = settingsTop + i * 58, row = group.rows[i];
                     if (i == settingsChoice)
                         roundRect(34, y, 892, 48, 7, {0, 0, 0, 105});
                     text(50, y + 10, settingName(row), 18);
