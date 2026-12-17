@@ -1,26 +1,44 @@
 #pragma once
 
 // Передача VPK через браузер: небольшой HTTP-сервер в домашней сети.
-// Работает, только пока открыт экран передачи или идёт загрузка.
+// Работает, пока открыт экран передачи, идёт загрузка или страница открыта в браузере.
 
 static const char *webTransferPage = R"HTML(<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Horizon</title><style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#10131b;color:#eef3f8;font:17px/1.45 -apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:560px;margin:0 auto;padding:40px 20px}h1{font-size:26px;margin:0 0 6px}p{margin:0 0 24px;color:#aab6c2}
-label{display:block;width:100%;padding:16px;border:0;border-radius:10px;background:#3b82f6;color:#fff;font:600 17px/1.3 inherit;font-family:inherit;text-align:center;cursor:pointer}
+@font-face{font-family:"Open Sans";src:url(/font.ttf);font-weight:300 800;font-display:swap}
+*{box-sizing:border-box}html{background:#0b0c10}body{margin:0;min-height:100vh;color:#f5f9fc;font:17px/1.45 "Open Sans",sans-serif}
+body:before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(transparent,rgba(0,0,0,.4)),radial-gradient(ellipse 83% 95% at 72% 30%,#25283a,#0b0c10)}
+main{max-width:560px;margin:0 auto;padding:40px 20px}h1{font-size:26px;line-height:1.25;margin:0 0 20px}p{margin:0 0 24px;color:#aab6c2}
+label,button{display:block;width:100%;padding:16px;border:0;border-radius:10px;background:rgba(220,232,245,.16);color:#f5f9fc;font:600 17px/1.3 "Open Sans",sans-serif;text-align:center;cursor:pointer}
+label:hover,button:hover:enabled{background:rgba(220,232,245,.24)}button:focus-visible{outline:3px solid #8fb8ff;outline-offset:3px}
 #drop.over{outline:2px dashed #8fb8ff;outline-offset:6px;border-radius:10px}
 #file{position:absolute;opacity:0;width:1px;height:1px}#file:focus+label{outline:3px solid #8fb8ff;outline-offset:3px}
-.row{margin-top:16px;padding:14px 16px;background:#181d28;border-radius:10px;overflow-wrap:anywhere}
-.row small{display:block;color:#aab6c2}.bar{height:5px;margin-top:10px;background:#2a3242;border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#3b82f6}
+.row{margin-top:16px;padding:14px 16px;background:rgba(0,0,0,.36);border-radius:10px;overflow-wrap:anywhere}
+.row small{display:block;color:#aab6c2}.bar{height:5px;margin-top:10px;background:rgba(220,232,245,.14);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#4191ff}
+.bar.run i{width:30%;animation:run 1.4s ease-in-out infinite alternate}@keyframes run{to{margin-left:70%}}
+@media(prefers-reduced-motion:reduce){.bar.run i{animation:none;width:100%;opacity:.5}}
+#ftp{display:flex;align-items:center;gap:12px;margin:0 0 28px;padding:14px 16px;background:rgba(0,0,0,.36);border-radius:10px}
+#ftp>i{flex:none;width:10px;height:10px;border-radius:50%;background:#5b6677}#ftp.on>i{background:#5fd08a}
+#ftp div{flex:1;min-width:0;overflow-wrap:anywhere}#ftp small{display:block;color:#aab6c2}
+#ftp button{width:auto;padding:10px 16px;font-size:15px}button:disabled{opacity:.6;cursor:default}
+.task{display:flex;align-items:center;gap:14px}.task>div{flex:1;min-width:0}.task>em{flex:none;font-style:normal;font-size:15px;color:#aab6c2}.task>em:empty{display:none}.task>span{flex:none;width:52px;height:52px;border-radius:8px;background:rgba(220,232,245,.1) center/cover}
+h2{font-size:19px;margin:32px 0 0}#title{margin:0 0 4px}footer{margin-top:32px;text-align:center;color:#aab6c2;font-size:15px}
 .bad small{color:#ff9d9d}.good small{color:#8fe0a8}[hidden]{display:none!important}</style></head><body><main>
-<h1 id="title"></h1><p id="hint"></p>
-<div id="drop"><input id="file" type="file" multiple><label for="file" id="pick"></label></div><div id="list" aria-live="polite"></div></main><script>
+<h1 id="page"></h1>
+<section id="ftp" hidden><i></i><div><b id="ftpState"></b><small id="ftpAddress"></small></div><button id="ftpOn" hidden></button></section>
+<h2 id="title"></h2><p id="hint"></p>
+<div id="drop"><input id="file" type="file" multiple><label for="file" id="pick"></label></div><div id="list" aria-live="polite"></div>
+<h2 id="queueTitle"></h2><div id="queue"></div><footer id="about"></footer></main><script>
 var ru=(navigator.language||'').slice(0,2)==='ru',$=function(i){return document.getElementById(i)};
-var T=ru?{title:'Отправить на PS Vita',hint:'Выберите файлы VPK или перетащите их сюда.',pick:'Выбрать файлы',wait:'В очереди',done:'Готово. Игра появилась в библиотеке Horizon.',
-type:'Подходят только файлы VPK.',space:'На приставке не хватает места.',busy:'Приставка уже принимает другой файл. Попробуйте позже.',bad:'Файл повреждён или это не VPK для PS Vita.',io:'Приставка не смогла сохранить файл.',net:'Нет связи с приставкой. Откройте на ней «Передача через браузер» и повторите.',mb:' МБ',of:' из '}
-:{title:'Send to PS Vita',hint:'Choose VPK files or drop them here.',pick:'Choose files',wait:'Queued',done:'Done. It is now in the Horizon library.',
-type:'Only VPK files are supported.',space:'Not enough space on the console.',busy:'The console is receiving another file. Try again later.',bad:'The file is damaged or is not a PS Vita VPK.',io:'The console could not save the file.',net:'No connection to the console. Open Browser transfer there and try again.',mb:' MB',of:' of '};
-$('title').textContent=T.title;$('hint').textContent=T.hint;$('pick').textContent=T.pick;
+var T=ru?{page:'Horizon - менеджер загрузок',title:'Отправить на PS Vita',hint:'Выберите файлы VPK или перетащите их сюда.',pick:'Выбрать файлы',wait:'В очереди',done:'Готово. Игра появилась в библиотеке Horizon.',
+type:'Подходят только файлы VPK.',space:'На приставке не хватает места.',busy:'Приставка уже принимает другой файл. Попробуйте позже.',bad:'Файл повреждён или это не VPK для PS Vita.',io:'Приставка не смогла сохранить файл.',net:'Нет связи с приставкой. Откройте на ней «Передача через браузер» и повторите.',mb:' МБ',gb:' ГБ',of:' из ',
+ftp:'FTP-сервер',on:'включён',off:'выключен',ftpHint:'Нужен для папок и больших наборов файлов',enable:'Включить',enabling:'Включаю…',lost:'Нет связи с приставкой',lostHint:'Откройте на ней «Передача через браузер»',
+queue:'Загрузки и установки',empty:'Сейчас ничего не скачивается и не устанавливается.',free:'свободно',downloading:'Загрузка',installing:'Установка',unpacking:'Распаковка данных',waiting:'В очереди',paused:'На паузе',receiving:'Приём по FTP'}
+:{page:'Horizon - download manager',title:'Send to PS Vita',hint:'Choose VPK files or drop them here.',pick:'Choose files',wait:'Queued',done:'Done. It is now in the Horizon library.',
+type:'Only VPK files are supported.',space:'Not enough space on the console.',busy:'The console is receiving another file. Try again later.',bad:'The file is damaged or is not a PS Vita VPK.',io:'The console could not save the file.',net:'No connection to the console. Open Browser transfer there and try again.',mb:' MB',gb:' GB',of:' of ',
+ftp:'FTP server',on:'on',off:'off',ftpHint:'Use it for folders and large sets of files',enable:'Turn on',enabling:'Turning on…',lost:'No connection to the console',lostHint:'Open Browser transfer on it',
+queue:'Downloads and installs',empty:'Nothing is downloading or installing.',free:'free',downloading:'Downloading',installing:'Installing',unpacking:'Unpacking data',waiting:'Queued',paused:'Paused',receiving:'Receiving over FTP'};
+document.title=$('page').textContent=T.page;$('title').textContent=T.title;$('hint').textContent=T.hint;$('pick').textContent=T.pick;
 var queue=[],active=false;
 function add(files){for(var i=0;i<files.length;i++){var r=document.createElement('div');r.className='row';r.innerHTML='<b></b><small></small><div class="bar"><i></i></div>';
 r.firstChild.textContent=files[i].name;r.children[1].textContent=T.wait;$('list').appendChild(r);
@@ -33,6 +51,25 @@ function fail(q,s){active=false;end(q.r,s);next()}
 function next(){if(active||!queue.length)return;active=true;var q=queue.shift();call('/begin',q,null,function(){call('/upload',q,q.f,function(){active=false;end(q.r,'done');next()},
 function(e){if(!e.lengthComputable)return;var m=1048576;q.r.children[1].textContent=(e.loaded/m).toFixed(1)+T.of+(e.total/m).toFixed(1)+T.mb;q.r.querySelector('i').style.width=100*e.loaded/e.total+'%'})})}
 $('file').onchange=function(){add(this.files);this.value=''};
+$('queueTitle').textContent=T.queue;
+function size(n){var g=n>=1073741824;var s=(n/(g?1073741824:1048576)).toFixed(g||n<10485760?1:0);return(ru?s.replace('.',','):s)+(g?T.gb:T.mb)}
+var ftpAsked=0,rows={};
+function drawFtp(s){var on=s&&s.ftp.on,wait=!on&&Date.now()-ftpAsked<8000;$('ftp').hidden=false;$('ftp').className=on?'on':'';
+$('ftpState').textContent=s?T.ftp:T.lost;$('ftp').setAttribute('aria-label',T.ftp+': '+(on?T.on:T.off));$('ftpOn').hidden=!s||on;$('ftpOn').disabled=wait;$('ftpOn').textContent=wait?T.enabling:T.enable;
+$('ftpAddress').textContent=on?s.ftp.ip+':'+s.ftp.port:s?T.ftpHint:T.lostHint}
+function left(s){var m=Math.ceil(s/60),h=Math.floor(m/60);if(s<60)return ru?'< 1 мин':'< 1 min';return'~'+(h?h+(ru?' ч ':' h '):'')+(m%60||!h?m%60+(ru?' мин':' min'):'')}
+function drawQueue(list){var box=$('queue'),seen={};list.forEach(function(t){seen[t.id]=1;var r=rows[t.id];
+if(!r){r=rows[t.id]=document.createElement('div');r.className='row task';r.innerHTML='<span></span><div><b></b><small></small><div class="bar"><i></i></div></div><em></em>'}
+var p=r.firstChild;if(p.title!==t.icon){p.title=t.icon;p.style.backgroundImage=t.icon?'url("'+encodeURI(decodeURI(t.icon)).replace(/"/g,'%22')+'")':''}var c=r.children[1].children;c[0].textContent=t.title;var d=T[t.state];if(t.received)d+=' · '+size(t.received)+(t.total?T.of+size(t.total):'');if(t.speed)d+=' · '+size(t.speed)+(ru?'/с':'/s');c[1].textContent=d;
+r.speed=t.state==='downloading'&&t.speed?(r.speed?r.speed*.8+t.speed*.2:t.speed):0;r.lastChild.textContent=r.speed&&t.total>t.received?left((t.total-t.received)/r.speed):'';
+var known=t.state==='downloading'&&t.total,run=t.state==='installing'||t.state==='unpacking';c[2].hidden=!known&&!run;c[2].className=run?'bar run':'bar';
+r.querySelector('i').style.width=known?Math.min(100,100*t.received/t.total)+'%':''});
+for(var id in rows)if(!seen[id]){rows[id].remove();delete rows[id]}
+list.forEach(function(t,i){if(box.children[i]!==rows[t.id])box.insertBefore(rows[t.id],box.children[i]||null)});
+var e=$('empty');if(!list.length&&!e){e=document.createElement('p');e.id='empty';e.style.margin='10px 0 0';e.textContent=T.empty;box.appendChild(e)}else if(list.length&&e)e.remove()}
+function poll(){var x=new XMLHttpRequest();x.open('GET','/status');x.timeout=4000;x.onloadend=function(){var s=null;try{if(x.status===200)s=JSON.parse(x.responseText)}catch(e){}
+drawFtp(s);if(s){drawQueue(s.tasks);$('about').textContent='Horizon '+s.version+(s.free?' · '+T.free+' '+size(s.free)+(s.space?T.of+size(s.space):''):'')}setTimeout(poll,document.hidden?5000:s?1000:2500)};x.send()}poll();
+$('ftpOn').onclick=function(){ftpAsked=Date.now();this.disabled=true;this.textContent=T.enabling;var x=new XMLHttpRequest();x.open('POST','/ftp');x.setRequestHeader('X-Name','ftp');x.send()};
 document.ondragover=function(e){e.preventDefault();$('drop').className='over'};document.ondragleave=function(){$('drop').className=''};
 document.ondrop=function(e){e.preventDefault();$('drop').className='';add(e.dataTransfer.files)};
 </script></body></html>)HTML";
@@ -59,18 +96,23 @@ struct WebTransfer {
         int fd;
     };
     static constexpr int maxClients = 6;
+    // Минута без страницы и запас на редкий опрос из фоновой вкладки.
+    static constexpr Uint32 clientTimeout = 65000;
 
     SDL_Thread *thread = nullptr;
-    std::atomic<bool> stopping{false}, done{false}, running{false}, receiving{false};
+    std::atomic<bool> stopping{false}, done{false}, running{false}, receiving{false}, ftpRequested{false};
     std::atomic<int> clients{0}, port{0};
+    std::atomic<Uint32> clientSeenAt{0}; // Последний запрос страницы.
     std::atomic<Uint32> batchUntil{0}; // Между файлами одной отправки сервер не закрываем.
     std::mutex mutex;
     std::string ip;
     // Под mutex.
     Progress current;
+    std::map<std::string, std::string> icons; // BMP по ID задания.
+    std::string status; // JSON для страницы, его готовит главный поток.
     std::vector<Package> finished;
     // Только главный поток.
-    Uint32 sampleAt = 0, retryAt = 0;
+    Uint32 sampleAt = 0, retryAt = 0, statusAt = 0;
     uint64_t sampleBytes = 0;
     double speed = 0;
 
@@ -91,6 +133,28 @@ struct WebTransfer {
         Progress copy = current;
         copy.bytesPerSecond = speed;
         return copy;
+    }
+    void publishStatus(std::string json) {
+        std::lock_guard<std::mutex> lock(mutex);
+        status = std::move(json);
+    }
+    void setIcon(const std::string &id, std::string image) {
+        std::lock_guard<std::mutex> lock(mutex);
+        icons[id] = std::move(image);
+    }
+    void keepIcons(const std::set<std::string> &ids) {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto it = icons.begin(); it != icons.end();)
+            it = ids.count(it->first) ? std::next(it) : icons.erase(it);
+    }
+    static std::string quoted(const std::string &value) {
+        std::string out = "\"";
+        for (char c : value) {
+            if (c == '"' || c == '\\')
+                out.push_back('\\');
+            out.push_back((unsigned char)c < 32 ? ' ' : c);
+        }
+        return out + '"';
     }
     std::vector<Package> takeFinished() {
         std::lock_guard<std::mutex> lock(mutex);
@@ -146,11 +210,14 @@ struct WebTransfer {
         }
         return true;
     }
-    bool reply(int fd, int status, const std::string &body, const char *type = "text/plain") const {
+    bool reply(int fd, int status, const std::string &body, const char *type = "text/plain",
+               const char *cache = "no-store") const {
         return sendAll(fd, "HTTP/1.1 " + std::to_string(status) + (status == 200 ? " OK" : " Error") +
-                               "\r\nContent-Type: " + type + "; charset=utf-8\r\nContent-Length: " +
+                               "\r\nContent-Type: " + type +
+                               (std::strncmp(type, "text", 4) ? "" : "; charset=utf-8") +
+                               "\r\nContent-Length: " +
                                std::to_string(body.size()) +
-                               "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
+                               "\r\nCache-Control: " + cache + "\r\nReferrer-Policy: no-referrer\r\n"
                                "X-Frame-Options: DENY\r\nConnection: close\r\n\r\n" + body);
     }
     bool readRequest(int fd, Request &request) const {
@@ -278,21 +345,57 @@ struct WebTransfer {
         Request request;
         if (!readRequest(fd, request))
             return;
+        clientSeenAt = std::max(1u, SDL_GetTicks());
         if (request.method == "GET") {
             if (request.path == "/")
                 reply(fd, 200, webTransferPage, "text/html");
-            else
+            else if (request.path == "/font.ttf") {
+#ifdef __vita__
+                const char *path = "app0:assets/fonts/OpenSans.ttf";
+#else
+                const char *path = "assets/fonts/OpenSans.ttf";
+#endif
+                BigFile file;
+                std::string font;
+                if (file.open(path, BigFile::reading)) {
+                    font.resize((size_t)file.size());
+                    if (!file.seek(0) || !file.read(&font[0], font.size()))
+                        font.clear();
+                }
+                reply(fd, font.empty() ? 404 : 200, font, "font/ttf", "max-age=604800");
+            } else if (request.path == "/status") {
+                std::string json;
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    json = status;
+                }
+                reply(fd, json.empty() ? 503 : 200, json, "application/json");
+            } else if (request.path.rfind("/icon/", 0) == 0) {
+                std::string image;
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    auto it = icons.find(request.path.substr(6));
+                    if (it != icons.end())
+                        image = it->second;
+                }
+                reply(fd, image.empty() ? 404 : 200, image, "image/bmp");
+            } else
                 reply(fd, 404, "");
             return;
         }
         const bool upload = request.path == "/upload";
-        if (request.method != "POST" || (!upload && request.path != "/begin")) {
+        if (request.method != "POST" || (!upload && request.path != "/begin" && request.path != "/ftp")) {
             reply(fd, 404, "");
             return;
         }
         // Свой заголовок обязателен: чужой сайт в браузере добавить его не сможет.
         if (request.header("x-name").empty()) {
             reply(fd, 403, "");
+            return;
+        }
+        if (request.path == "/ftp") {
+            ftpRequested = true;
+            reply(fd, 200, "");
             return;
         }
         uint64_t total = 0;
@@ -411,14 +514,15 @@ struct WebTransfer {
         return 0;
     }
     bool active() const {
-        const Uint32 until = batchUntil.load();
-        return receiving || (until && !SDL_TICKS_PASSED(SDL_GetTicks(), until));
+        const Uint32 until = batchUntil.load(), seen = clientSeenAt.load();
+        return receiving || (seen && SDL_GetTicks() - seen < clientTimeout) || (until && !SDL_TICKS_PASSED(SDL_GetTicks(), until));
     }
+    // После паузы системы сервер вернётся, если страница в браузере ещё открыта.
     // Запускает сервер для открытого экрана и останавливает, когда он больше не нужен.
     // Остановка не задерживает кадр: поток завершается сам.
     void update(const DeviceStatus &status, bool open) {
         const bool online = status.network == 1 && !status.ip.empty() && status.ip != "0.0.0.0";
-        const bool wanted = online && (open || (running && active()));
+        const bool wanted = online && (open || active());
         if (thread && done)
             join();
         if (thread && (!wanted || ip != status.ip))

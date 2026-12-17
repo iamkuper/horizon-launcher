@@ -81,9 +81,9 @@ if (!redraw) {
         limitWait(lastInput + clockIdleMs);
     if (!screenDimmed && (Uint32)(now - lastInput) < prewarmIdleMs)
         limitWait(lastInput + prewarmIdleMs);
-    if (settings.values[8] && ftp.running && !ftp.uploading) {
+    if (ftpEnabled() && ftp.running && !ftp.uploading) {
         if (ftpIdleTimeout > 0)
-            limitWait(lastInput + ftpIdleTimeout);
+            limitWait(ftpUsedAt + ftpIdleTimeout);
     }
     if (ftp.uploading)
         limitWait(ftp.statsAt + 500);

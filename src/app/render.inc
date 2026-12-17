@@ -894,7 +894,7 @@ if (oledOff) {
                     text(rightX, 264, (russianUi ? "или " : "or ") + number, 15, soft);
                 wrappedText(rightX, 308, "3. Choose VPK files. They will appear in the library.", 17, rightW,
                             2, plain);
-                wrappedText(rightX, 376, "Keep this screen open until the transfer starts.", 14,
+                wrappedText(rightX, 376, "You can leave this screen while the page is open in the browser.", 14,
                             rightW, 2, soft);
             } else
                 text(50, 112, tr(deviceStatus.network == 1 ? "Starting..." : "Connect to Wi-Fi"), 20);

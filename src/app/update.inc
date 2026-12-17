@@ -1024,7 +1024,7 @@ previousLoopTick = now;
 if (ftpRestartPending) {
     ftpRestartPending = false;
     deviceStatus = readDeviceStatus();
-    if (settings.values[8]) {
+    if (ftpEnabled()) {
         ftp.stop();
         ftp.retryAt = 0;
         ftp.update(deviceStatus);
@@ -1045,7 +1045,7 @@ if (!ftp.finishedPackages.empty()) {
     ftp.finishedPackages.clear();
     redraw = true;
 }
-// Сервер для браузера нужен только открытому экрану передачи и начатой загрузке.
+// Сервер для браузера нужен открытому экрану передачи, начатой загрузке и открытой странице.
 {
     static bool shownRunning = false;
     static std::string shownName;
@@ -1053,7 +1053,10 @@ if (!ftp.finishedPackages.empty()) {
 #ifdef __vita__
     suspended = powerSuspended;
 #endif
-    webTransfer.update(deviceStatus, transferOpen && settingsOpen && !suspended);
+    if (suspended)
+        webTransfer.stopping = true;
+    else
+        webTransfer.update(deviceStatus, transferOpen && settingsOpen);
     localName.update(deviceStatus, (ftp.running || webTransfer.running) && !suspended);
     const std::string name = localName.name();
     const bool running = webTransfer.running;
@@ -1061,6 +1064,16 @@ if (!ftp.finishedPackages.empty()) {
         redraw = true;
     shownRunning = running;
     shownName = name;
+}
+if (webTransfer.ftpRequested.exchange(false)) {
+    ftpForSession = true;
+    ftpWokenAt = SDL_GetTicks();
+    ftp.retryAt = 0;
+    redraw = true;
+}
+if (webTransfer.running && (!webTransfer.statusAt || now - webTransfer.statusAt >= 500)) {
+    webTransfer.statusAt = now;
+    webTransfer.publishStatus(webStatus());
 }
 bool webPackagesReceived = false;
 for (const auto &package : webTransfer.takeFinished()) {
@@ -1143,9 +1156,12 @@ if (ftpActivity && SDL_TICKS_PASSED(now, nextPowerTick)) {
 #endif
 const Uint32 ftpIdleDelays[] = {15000, 60000, 180000, 300000, 600000, 0};
 Uint32 ftpIdleTimeout = ftpIdleDelays[settings.ftpIdleTimeout];
-bool ftpIdle = ftpIdleTimeout > 0 && (Uint32)(now - lastInput) >= ftpIdleTimeout && !ftp.uploading
+// Кнопка на странице в браузере считается действием так же, как нажатие на приставке.
+const Uint32 ftpUsedAt =
+    ftpWokenAt && (Sint32)(ftpWokenAt - lastInput) > 0 ? ftpWokenAt : lastInput;
+bool ftpIdle = ftpIdleTimeout > 0 && (Sint32)(now - ftpUsedAt) >= (Sint32)ftpIdleTimeout && !ftp.uploading
                && !ftpClientConnected;
-if (settings.values[8]) {
+if (ftpEnabled()) {
     if (ftpIdle) {
         if (ftp.running) {
             ftp.stop();
@@ -1199,7 +1215,7 @@ if (SDL_TICKS_PASSED(now, nextStatusUpdate)) {
             sleepPowerChanged = now;
         deviceStatus = updated;
         std::string previousAddress = ftp.address;
-        if (settings.values[8] && !ftpIdle)
+        if (ftpEnabled() && !ftpIdle)
             ftp.update(deviceStatus);
         else
             ftp.stop();

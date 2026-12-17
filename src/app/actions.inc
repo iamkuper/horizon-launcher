@@ -762,7 +762,83 @@ auto queueAvailableUpdates = [&]() {
             // Разрешена ли установка, очередь проверит еще раз, когда файл скачается.
             updates.enqueue(app, settings.autoInstallUpdates != autoOff, true);
 };
-if (settings.values[8] && deviceStatus.network == 1)
+// FTP, включённый со страницы в браузере, работает до выхода из Horizon и настройку не меняет.
+bool ftpForSession = false;
+Uint32 ftpWokenAt = 0;
+auto ftpEnabled = [&]() { return settings.values[8] || ftpForSession; };
+// Иконка задания для страницы: обложка приложения, а пока ее нет - картинка из каталога.
+struct WebIcon {
+    bool ready = false;
+    Uint32 checkedAt = 0;
+    std::string link;
+};
+std::map<std::string, WebIcon> webIcons;
+auto webIcon = [&](const std::string &id) {
+    WebIcon &icon = webIcons[id];
+    const Uint32 now = SDL_GetTicks();
+    if (icon.ready || (icon.checkedAt && now - icon.checkedAt < 5000))
+        return icon.link;
+    icon.checkedAt = std::max(1u, now);
+    auto app = std::find_if(apps.begin(), apps.end(), [&](const App &a) { return a.id == id; });
+    if (app != apps.end())
+        if (SDL_Surface *surface = decodeCoverSurface(*app)) {
+            std::vector<char> data((size_t)surface->w * surface->h * 4 + 1024);
+            SDL_RWops *memory = SDL_RWFromMem(data.data(), (int)data.size());
+            if (memory && SDL_SaveBMP_RW(surface, memory, 0) == 0) {
+                webTransfer.setIcon(id, std::string(data.data(), (size_t)SDL_RWtell(memory)));
+                icon.link = "/icon/" + id;
+                icon.ready = true;
+            }
+            if (memory)
+                SDL_RWclose(memory);
+            SDL_FreeSurface(surface);
+        }
+    if (icon.link.empty())
+        for (const StoreRelease &release : storeReleases)
+            if (release.icon.rfind("https://", 0) == 0 &&
+                (release.id == id || UpdateService::storeJobId(release.id) == id)) {
+                icon.link = release.icon;
+                break;
+            }
+    return icon.link;
+};
+// Состояние приставки для страницы в браузере.
+auto webStatus = [&]() {
+    auto quoted = WebTransfer::quoted;
+    std::string json = "{\"version\":" + quoted(appVersion) +
+                       ",\"free\":" + std::to_string(storageInfo.valid ? storageInfo.freeBytes : 0) +
+                       ",\"space\":" + std::to_string(storageInfo.valid ? storageInfo.totalBytes : 0) +
+                       ",\"ftp\":{\"on\":" + (ftp.running ? "true" : "false") +
+                       ",\"ip\":" + quoted(ftp.boundIp) +
+                       ",\"port\":1337},\"tasks\":[";
+    bool first = true;
+    std::set<std::string> shown;
+    for (const auto &task : downloadTasks()) {
+        // Ход отправки из браузера страница показывает сама.
+        if (task.id.rfind("web:", 0) == 0)
+            continue;
+        const char *state = task.state == DownloadTask::downloading  ? "downloading"
+                            : task.state == DownloadTask::installing ? "installing"
+                            : task.state == DownloadTask::unpacking  ? "unpacking"
+                            : task.state == DownloadTask::paused     ? "paused"
+                            : task.state == DownloadTask::receiving  ? "receiving"
+                                                                     : "waiting";
+        json += std::string(first ? "" : ",") + "{\"id\":" + quoted(task.id) +
+                ",\"title\":" + quoted(taskTitle(task)) + ",\"icon\":" +
+                quoted(task.state == DownloadTask::receiving ? "" : webIcon(task.id)) +
+                ",\"state\":\"" + state +
+                "\",\"received\":" + std::to_string(task.received) +
+                ",\"total\":" + std::to_string(task.total) +
+                ",\"speed\":" + std::to_string((uint64_t)task.bytesPerSecond) + "}";
+        first = false;
+        shown.insert(task.id);
+    }
+    webTransfer.keepIcons(shown);
+    for (auto it = webIcons.begin(); it != webIcons.end();)
+        it = shown.count(it->first) ? std::next(it) : webIcons.erase(it);
+    return json + "]}";
+};
+if (ftpEnabled() && deviceStatus.network == 1)
     ftp.update(deviceStatus);
 if (transferPreview) {
     ftp.uploading = true;
@@ -876,7 +952,7 @@ auto launchUpdater = [&]() {
     updates.resumeAfterLaunchFailure();
     if (coverAsync)
         coverLoader.resume();
-    if (settings.values[8])
+    if (ftpEnabled())
         ftp.update(deviceStatus);
     announce("Could not start Horizon Updater");
 #else
@@ -963,6 +1039,7 @@ auto changeSetting = [&](int direction) {
             layoutReset = true;
         }
         if (row == 8) {
+            ftpForSession = false;
             startupLog.mark("ftp.setting.change.begin", settings.values[8] ? "enabled" : "disabled");
             if (settings.values[8] && deviceStatus.network == 1)
                 ftp.update(deviceStatus);
