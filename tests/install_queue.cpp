@@ -274,6 +274,34 @@ static void testSpaceEstimate() {
     r.sizeBytes = r.gameFilesBytes = UINT64_MAX;
     CHECK(UpdateService::requiredSpace(r, false) > UINT64_MAX / 4);
 }
+static void testQueueReservesSpace() {
+    reset();
+    std::vector<StoreRelease> releases(3);
+    const char *ids[] = {"SHOP00001", "SHOP00002", "SHOP00003"};
+    for (int i = 0; i < 3; ++i) {
+        releases[i].id = releases[i].title = ids[i];
+        releases[i].version = "1.0";
+        releases[i].downloadUrl = "https://example.invalid/shop";
+        releases[i].sizeBytes = 1000 * (i + 1);
+    }
+    UpdateService s;
+    CHECK(s.start());
+    s.pauseRequested = true;
+    CHECK(s.enqueueStore(releases[0]) && s.enqueueStore(releases[1]));
+    CHECK(s.enqueue(app("GAME00001", "1.1"))); // Обновление заменяет старые файлы.
+    auto queued = s.queuedStoreInstalls();
+    CHECK(queued.size() == 2);
+    CHECK(UpdateService::reservedSpace(queued, releases, "SHOP00003") == 3000);
+    CHECK(UpdateService::reservedSpace(queued, releases, "SHOP00001") == 2000);
+    const std::string base = UpdateService::root() + "/" + UpdateService::storeJobId("SHOP00001");
+    { std::ofstream(base + ".part") << std::string(400, 'x'); }
+    CHECK(UpdateService::reservedSpace(queued, releases, "SHOP00003") == 2600);
+    std::remove((base + ".part").c_str());
+    s.resumeAfterLaunchFailure();
+    CHECK(waitFor([&] { return !s.busy(); }));
+    CHECK(s.queuedStoreInstalls().empty());
+    s.close();
+}
 static void testSelfUpdate() {
     reset();
     const std::string url = std::string(selfDownloadPrefix) + "v99.0.0/Horizon.vpk";
@@ -321,6 +349,7 @@ int main() {
     testBackupsAreRead();
     testMetadataKeepsCoverIndices();
     testSpaceEstimate();
+    testQueueReservesSpace();
     testSelfUpdate();
     std::printf("%s\n", failures ? "install queue: FAIL" : "install queue: PASS");
     return failures ? 1 : 0;

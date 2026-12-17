@@ -514,22 +514,57 @@ struct UpdateService {
         std::remove(target.c_str());
         return std::rename(vpk.c_str(), target.c_str()) == 0;
     }
-    // Нижняя оценка места: до конца установки на карте лежат и архивы, и распакованные файлы.
-    // 0 означает, что каталог не сообщает размер.
-    static uint64_t requiredSpace(const StoreRelease &r, bool appInstalled) {
+    // Размер установленного релиза. 0 означает, что каталог не сообщает размер.
+    static uint64_t installedSpace(const StoreRelease &r, bool appInstalled) {
         const uint64_t limit = UINT64_MAX / 8;
-        uint64_t package = appInstalled ? 0 : std::min(r.sizeBytes, limit),
-                 data = std::min(r.gameFilesBytes, limit);
+        return (appInstalled ? 0 : std::min(r.sizeBytes, limit)) + std::min(r.gameFilesBytes, limit);
+    }
+    // Сколько релиз еще займет после установки: уже скачанная часть место заняла.
+    static uint64_t remainingSpace(const StoreRelease &r, bool appInstalled) {
         std::string base = root() + "/" + storeJobId(r.id);
-        auto downloaded = [&](const char *partial, const char *complete, uint64_t size) {
-            return std::min(size, std::max(fileSize(base + partial), fileSize(base + complete)));
+        auto missing = [&](const char *partial, const char *complete, uint64_t size) {
+            return size - std::min(size, std::max(fileSize(base + partial), fileSize(base + complete)));
         };
-        uint64_t need = 2 * (package + data);
-        if (package)
-            need -= downloaded(".part", ".vpk", package);
-        if (data)
-            need -= downloaded(".data.part", ".data.zip", data);
-        return need;
+        const uint64_t data = installedSpace(r, true), package = installedSpace(r, appInstalled) - data;
+        return (package ? missing(".part", ".vpk", package) : 0) +
+               (data ? missing(".data.part", ".data.zip", data) : 0);
+    }
+    // Нижняя оценка места: до конца установки на карте лежат и архивы, и распакованные файлы.
+    static uint64_t requiredSpace(const StoreRelease &r, bool appInstalled) {
+        return installedSpace(r, appInstalled) + remainingSpace(r, appInstalled);
+    }
+    // Установки магазина, которые уже выполняются или стоят в очереди: Title ID и признак,
+    // что остались только игровые данные. Загрузки на паузе сюда не входят.
+    std::map<std::string, bool> queuedStoreInstalls() {
+        std::map<std::string, bool> result;
+        if (!mutex)
+            return result;
+        SDL_LockMutex(mutex);
+        auto add = [&](const UpdateJob &job) {
+            if (job.storeInstall)
+                result[job.packageId] = job.stage == 2;
+        };
+        add(activeJob);
+        for (const auto *jobs : {&queue, &restored})
+            for (const auto &job : *jobs)
+                add(job);
+        SDL_UnlockMutex(mutex);
+        return result;
+    }
+    // Место, которое займут другие установки из очереди.
+    static uint64_t reservedSpace(const std::map<std::string, bool> &queued,
+                                  const std::vector<StoreRelease> &releases,
+                                  const std::string &exceptId) {
+        uint64_t total = 0;
+        for (const auto &entry : queued) {
+            if (entry.first == exceptId)
+                continue;
+            auto it = std::find_if(releases.begin(), releases.end(),
+                                   [&](const StoreRelease &r) { return r.id == entry.first; });
+            if (it != releases.end())
+                total = std::min(UINT64_MAX / 4, total + remainingSpace(*it, entry.second));
+        }
+        return total;
     }
     static void setProgress(UpdateService *self, const UpdateProgress &p) {
         SDL_LockMutex(self->mutex);

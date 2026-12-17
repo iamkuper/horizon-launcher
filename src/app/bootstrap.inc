@@ -875,22 +875,29 @@ auto moveStoreGallery = [&](int direction) {
     int limit = std::max(0, (int)storeGalleryPaths.size() * galleryStep - 12 - 860);
     storeGalleryScroll = std::max(0, std::min(limit, storeGalleryScroll + direction * galleryStep));
 };
-// Место, нужное открытому релизу. Размеры файлов читаем, только когда меняется релиз или свободное место.
+// Место, нужное открытому релизу вместе с очередью. Размеры файлов читаем, только когда что-то из этого изменилось.
 struct StoreSpace {
     std::string id;
-    uint64_t freeBytes = UINT64_MAX, needed = 0;
+    uint64_t freeBytes = UINT64_MAX, needed = 0, reserved = 0;
     bool incomplete = false;
+    std::map<std::string, bool> queued;
 } storeSpace;
 auto storeSpaceLow = [&]() {
     if (storeDetail < 0 || storeDetail >= (int)storeReleases.size() || !storageInfo.valid)
         return false;
     const auto &r = storeReleases[storeDetail];
     bool incomplete = updates.isIncomplete(r.id);
+    auto queued = updates.queuedStoreInstalls();
     if (storeSpace.id != r.id || storeSpace.freeBytes != storageInfo.freeBytes ||
-        storeSpace.incomplete != incomplete)
-        storeSpace = {r.id, storageInfo.freeBytes, UpdateService::requiredSpace(r, incomplete),
-                      incomplete};
-    return storeSpace.needed > storageInfo.freeBytes;
+        storeSpace.incomplete != incomplete || storeSpace.queued != queued)
+        storeSpace = {r.id,
+                      storageInfo.freeBytes,
+                      UpdateService::requiredSpace(r, incomplete),
+                      UpdateService::reservedSpace(queued, storeReleases, r.id),
+                      incomplete,
+                      queued};
+    // Без известного размера установку не блокируем.
+    return storeSpace.needed && storeSpace.needed + storeSpace.reserved > storageInfo.freeBytes;
 };
 auto storeInstallLabel = [&]() {
     return tr(storeSpaceLow() ? "Not enough space" : "Install");
@@ -980,7 +987,9 @@ auto installStoreDetail = [&]() {
         return;
     storageInfo = readStorageInfo();
     if (storeSpaceLow()) {
-        announce((russianUi ? "Нужно " : "Need ") + formatStoreSize(storeSpace.needed) +
+        announce((storeSpace.reserved ? (russianUi ? "Нужно с очередью " : "Need with queue ")
+                                      : (russianUi ? "Нужно " : "Need ")) +
+                 formatStoreSize(storeSpace.needed + storeSpace.reserved) +
                  (russianUi ? ", свободно " : ", free ") + formatStoreSize(storageInfo.freeBytes));
         return;
     }
