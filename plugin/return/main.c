@@ -267,6 +267,8 @@ static int work(SceSize size, void *data) {
         if (look(game, &in, &gamePid, &gameApp)) {
             const int closing = logic.state >= returnPlaying && !in.game;
             in.cancel = closing && skipHeld();
+            if (closing && in.horizon)
+                note("Horizon is back", logic.asks);
             const ReturnAction action = returnStep(&logic, &in, now);
             if (cover && logic.state == returnPlaying && gamePid && gamePid != armed) {
                 note("cover", horizonCoverArm(gamePid, coverLimit));
@@ -333,7 +335,7 @@ int module_start(SceSize size, const void *data) {
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     sceIoMkdir(FOLDER, 0777);
-    writeFile(LOG, "Horizon Return 3\n", SCE_O_TRUNC);
+    writeFile(LOG, "Horizon Return 4\n", SCE_O_TRUNC);
     writeFile(STARTING, "1", SCE_O_TRUNC);
     // Без защитного файла не работаем.
     if (!exists(STARTING))

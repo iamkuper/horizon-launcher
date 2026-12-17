@@ -48,7 +48,7 @@ int main(void) {
         play();
         assert(step(0, 0, 0, 0) == returnOpen);
         returnAccepted(&r, now);
-        for (int i = 0; i < 80; i++)
+        for (int i = 0; i < 10; i++)
             assert(step(0, 0, 0, 0) == returnNothing && r.state == returnOpened);
         assert(step(0, 1, 0, 0) == returnNothing && r.state == returnPlaying);
         assert(step(0, 0, 0, 0) == returnOpen);
@@ -58,9 +58,26 @@ int main(void) {
         play();
         step(0, 0, 0, 0);
         returnAccepted(&r, now);
-        for (int i = 0; i < 301; i++)
-            assert(step(0, 0, 0, 0) == returnNothing);
-        assert(r.state == returnIdle);
+        int again = 0;
+        for (int i = 0; i < 400; i++)
+            if (step(0, 0, 0, 0) == returnOpen) {
+                again++;
+                returnAccepted(&r, now);
+            }
+        assert(again == returnAsks - 1 && r.state == returnIdle);
+        // Повторный запрос помог, дальше не просим.
+        play();
+        step(0, 0, 0, 0);
+        returnAccepted(&r, now);
+        while (step(0, 0, 0, 0) != returnOpen)
+            assert(r.state == returnOpened);
+        returnAccepted(&r, now);
+        assert(step(1, 0, 0, 0) == returnNothing && r.state == returnIdle);
+        // Кнопка отмены останавливает повторы.
+        play();
+        step(0, 0, 0, 0);
+        returnAccepted(&r, now);
+        assert(step(0, 0, 0, 1) == returnNothing && r.state == returnIdle);
         // Horizon открылся сам.
         play();
         assert(step(1, 0, 0, 0) == returnNothing && r.state == returnIdle);

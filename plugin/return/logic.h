@@ -2,7 +2,8 @@
 #ifndef RETURN_LOGIC_H
 #define RETURN_LOGIC_H
 
-enum { returnDelay = 0, returnGameWait = 30000, returnRetry = 200, returnTries = 25, returnOpenWait = 30000 };
+enum { returnDelay = 0, returnGameWait = 30000, returnRetry = 200, returnTries = 25, returnOpenWait = 30000,
+       returnAgain = 1500, returnAsks = 4 };
 
 typedef enum { returnIdle, returnWaitGame, returnPlaying, returnClosed, returnOpening, returnOpened } ReturnState;
 typedef enum { returnNothing, returnReadMark, returnOpen } ReturnAction;
@@ -15,6 +16,7 @@ typedef struct {
 typedef struct {
     ReturnState state;
     int horizonSeen, tries;
+    int asks; // Сколько принятых запросов осталось без результата.
     unsigned since;
 } ReturnLogic;
 
@@ -32,8 +34,10 @@ static void returnBegin(ReturnLogic *r, unsigned now) {
 
 // Система приняла запрос на открытие Horizon. Некоторые игры при старте перезапускают себя:
 // тогда вместо Horizon снова появится та же игра, и следить за ней надо дальше.
+// Бывает и так, что запрос принят сразу после закрытия игры, а Horizon не запускается: просим снова.
 static void returnAccepted(ReturnLogic *r, unsigned now) {
     r->state = returnOpened;
+    r->asks++;
     r->since = now;
 }
 
@@ -63,6 +67,7 @@ static ReturnAction returnStep(ReturnLogic *r, const ReturnInput *in, unsigned n
     case returnPlaying:
         r->state = returnClosed;
         r->since = now;
+        r->asks = 0;
         // Кнопка могла быть зажата уже в момент закрытия.
     case returnClosed:
     case returnOpening:
@@ -83,8 +88,14 @@ static ReturnAction returnStep(ReturnLogic *r, const ReturnInput *in, unsigned n
         r->since = now;
         return returnOpen;
     case returnOpened:
-        if (in->other || now - r->since >= returnOpenWait)
+        if (in->other || in->cancel || now - r->since >= returnOpenWait) {
             returnReset(r, 0);
+        } else if (r->asks < returnAsks && now - r->since >= returnAgain) {
+            r->state = returnOpening;
+            r->tries = 1;
+            r->since = now;
+            return returnOpen;
+        }
         break;
     default:
         break;
