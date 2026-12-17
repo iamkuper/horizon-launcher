@@ -29,9 +29,9 @@ int horizonHomeListen(int pid, int listen);
 // Horizon вызывает перед запуском игры: LiveArea скрыта до ее первых кадров, но не дольше limitMs.
 // 0 отменяет, если запуск не удался.
 int horizonLaunchCover(int limitMs);
-// Вызывает плагин возврата: звуки LiveArea не слышны limitMs, 0 возвращает их. Под черным экраном
-// они и так отключены.
-int horizonQuiet(int limitMs);
+// Вызывает плагин возврата при включении приставки: LiveArea и ее звук скрыты до первых кадров
+// Horizon, но не дольше limitMs. Отменяет horizonCoverOff.
+int horizonBootCover(int limitMs);
 
 // Подключен ли вызов. Если модуля ядра нет или он прежний, обращение к его функции роняет приложение,
 // поэтому сначала ищем в ней команду системного вызова: movw r12, #номер; svc 0; bx lr.

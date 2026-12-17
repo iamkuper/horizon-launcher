@@ -15,11 +15,10 @@
 #include "cover.h"
 #include "menu.h"
 
-enum { maxQuietMs = 40000, maxLimitMs = 10000, appSettleUs = 4000000 };
+enum { maxLimitMs = 10000, appSettleUs = 4000000 };
 
 static tai_hook_ref_t frameRef, soundRef;
 static SceUID soundHook = -1;
-static volatile SceInt64 quietUntil;
 static int (*soundConfig)(int port, int type);
 static SceUID frameHook = -1, eventHandler = -1;
 static volatile SceUID shell, game, gameGuid;
@@ -283,7 +282,7 @@ static int hookFrame(int head, int index, const SceDisplayFrameBuf *frame, int s
 static int hookSound(int port, const void *data) {
     if (data && shell && ksceKernelGetProcessId() == shell) {
         const SceInt64 now = ksceKernelGetSystemTimeWide();
-        if ((hidden && now < until) || now < quietUntil) {
+        if (hidden && now < until) {
             const int length = soundConfig ? soundConfig(port, 0) : 0;
             const int rate = soundConfig ? soundConfig(port, 1) : 0;
             unsigned wait = 5333; // 256 отсчетов при 48 кГц.
@@ -304,13 +303,6 @@ static void installSound(void) {
         soundConfig = (int (*)(int, int))address;
     soundHook = taiHookFunctionExportForKernel(KERNEL_PID, &soundRef, "SceAudio", 0x438BB957,
                                                0x02DB3F5F, hookSound);
-}
-
-static int installQuiet(SceSize size, void *data) {
-    (void)size;
-    (void)data;
-    installSound();
-    return 0;
 }
 
 static int gameClosed(SceUID pid, SceProcEventInvokeParam1 *event, int unknown) {
@@ -524,19 +516,24 @@ int horizonLaunchCover(int limitMs) {
     return result;
 }
 
-int horizonQuiet(int limitMs) {
+int horizonBootCover(int limitMs) {
     int state, result = -1;
     ENTER_SYSCALL(state);
     const SceUID caller = ksceKernelGetProcessId();
     if (!shell)
         shell = caller;
-    if (caller == shell) {
-        if (limitMs > 0 && soundHook < 0)
-            runInstall(installQuiet);
-        if (limitMs > maxQuietMs)
-            limitMs = maxQuietMs;
-        quietUntil = limitMs > 0 ? ksceKernelGetSystemTimeWide() + (SceInt64)limitMs * 1000 : 0;
-        result = soundHook < 0 ? soundHook : 0;
+    if (caller == shell && limitMs > 0) {
+        if (frameHook < 0)
+            runInstall(install);
+        if (frameHook >= 0) {
+            clear();
+            launching = 0;
+            appSince = 0;
+            until = ksceKernelGetSystemTimeWide() +
+                    (SceInt64)(limitMs < maxLimitMs ? limitMs : maxLimitMs) * 1000;
+            hidden = 1;
+            result = 0;
+        }
     }
     EXIT_SYSCALL(state);
     return result;

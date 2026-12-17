@@ -295,6 +295,7 @@ static int work(SceSize size, void *data) {
     sceClibMemset(&logic, 0, sizeof logic);
     int stable = 0;
     BootLogic boot = {0, !exists(BOOT) || exists(FAILED), 0, 0, 0};
+    int bootCover = 0;
     const int cover = coverLoaded();
     note("cover module", cover);
     const int home = cover && horizonLinked((const void *)horizonHomeListen);
@@ -320,6 +321,10 @@ static int work(SceSize size, void *data) {
                     if (boot.asks == 1) {
                         note("shell is ready", now - started);
                         writeFile(TRYING, "1", SCE_O_TRUNC);
+                        if (cover && horizonLinked((const void *)horizonBootCover)) {
+                            bootCover = horizonBootCover(coverLimit) >= 0;
+                            note("boot cover", bootCover);
+                        }
                     }
                     const int result = sceAppMgrLaunchAppByUri(0xFFFFF, "psgm:play?titleid=" HORIZON);
                     if (result >= 0)
@@ -329,6 +334,8 @@ static int work(SceSize size, void *data) {
                 } else if (boot.done) {
                     note("start at boot done", boot.ready | in.horizon << 1);
                     sceIoRemove(TRYING);
+                    if (bootCover && !in.horizon)
+                        horizonCoverOff();
                 }
             }
             const int closing = logic.state >= returnPlaying && !in.game;
@@ -408,7 +415,7 @@ int module_start(SceSize size, const void *data) {
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     sceIoMkdir(FOLDER, 0777);
-    writeFile(LOG, "Horizon Return 13\n", SCE_O_TRUNC);
+    writeFile(LOG, "Horizon Return 14\n", SCE_O_TRUNC);
     writeFile(STARTING, "1", SCE_O_TRUNC);
     // Без защитного файла не работаем.
     if (!exists(STARTING))
