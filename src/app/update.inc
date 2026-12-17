@@ -755,8 +755,12 @@ if (updates.takeCompleted(updateResults)) {
                     libLoader.request(library, effectiveCachePath, catalogPath, homebrewCatalogPath,
                                       true);
             } else {
-                appIt->version = appIt->latestVersion;
-                storeVersions.record(appIt->id, appIt->latestVersion);
+                // Каталог мог обновиться во время установки, поэтому берем версию задания.
+                std::string installedVersion = updates.takeInstalledVersion(appIt->id);
+                if (installedVersion.empty())
+                    installedVersion = appIt->latestVersion;
+                appIt->version = installedVersion;
+                storeVersions.record(appIt->id, installedVersion);
 #ifdef __vita__
                 appIt->dirMtime = readDirMtime("ux0:app/" + appIt->id);
 #endif

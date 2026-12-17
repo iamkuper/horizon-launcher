@@ -478,7 +478,7 @@ auto handleLibraryEvent = [&](const SDL_Event &e, bool &redraw) {
             index >= 0
                 ? (apps[index].isVpk ? (queuedAction ? tr("Installation queued") : tr("Install"))
                                      : (queuedAction ? tr("Update queued")
-                                                     : (updates.hasDownloadedUpdate(apps[index].id)
+                                                     : (updates.hasDownloadedUpdate(apps[index])
                                                             ? tr("Install")
                                                             : tr("Update"))))
                 : "";

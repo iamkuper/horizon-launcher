@@ -470,27 +470,25 @@ if (testStorePreview)
 #endif
 
 std::map<std::string, App> storePendingCards;
-UpdateJob restoredStoreJob;
-if (UpdateService::loadResumeState(restoredStoreJob) && restoredStoreJob.storeInstall &&
-    validId(restoredStoreJob.packageId)) {
+// Возвращаем карточки незавершенных загрузок магазина после перезапуска.
+auto addPendingStoreCard = [&](const UpdateJob &job) {
+    if (!job.storeInstall || !validId(job.packageId) || storePendingCards.count(job.id))
+        return false;
     App card;
-    card.id = restoredStoreJob.id;
-    card.title = restoredStoreJob.title;
+    card.id = job.id;
+    card.title = job.title;
     card.category = "HB";
     card.isVpk = true;
-    card.packageTitleId = restoredStoreJob.packageId;
+    card.packageTitleId = job.packageId;
     card.packagePath = UpdateService::storePackagePath(card.packageTitleId);
-    card.packageVersion = restoredStoreJob.version;
-    auto release = std::find_if(storeReleases.begin(), storeReleases.end(),
-                                [&](const StoreRelease &r) { return r.id == card.packageTitleId; });
-    if (release != storeReleases.end() && !release->description.empty()) {
-        card.description = release->description;
-        card.localDescription = true;
-    } else
-        setVpkFallbackDescription(card);
+    card.packageVersion = job.version;
+    setVpkFallbackDescription(card);
     storePendingCards[card.id] = card;
     apps.push_back(std::move(card));
-}
+    return true;
+};
+for (const auto &job : UpdateService::loadPendingJobs())
+    addPendingStoreCard(job);
 LaunchHistory launchHistory = std::move(startupPrep.history);
 if (reconcileActivity(launchHistory, apps, {}, false))
     saveHistory(historyPath, launchHistory);
@@ -548,21 +546,10 @@ MetadataSync metaSync;
 bool metaAsync = metaSync.start();
 UpdateService updates;
 bool updateAsync = updates.start();
-// Возвращаем карточки приостановленных загрузок магазина после перезапуска.
-for (const auto &job : updates.pausedStoreJobs()) {
-    App card;
-    card.id = job.id;
-    card.title = job.title;
-    card.category = "HB";
-    card.isVpk = true;
-    card.packageTitleId = job.packageId;
-    card.packagePath = UpdateService::storePackagePath(job.packageId);
-    card.packageVersion = job.version;
-    setVpkFallbackDescription(card);
-    storePendingCards[card.id] = card;
-    apps.push_back(std::move(card));
-}
-if (!updates.pausedStoreJobs().empty()) {
+bool pausedCardsAdded = false;
+for (const auto &job : updates.pausedStoreJobs())
+    pausedCardsAdded |= addPendingStoreCard(job);
+if (pausedCardsAdded) {
     coverAtlas.init(apps.size());
     iconChecked.assign(apps.size(), false);
     cardScales.assign(apps.size(), .85f);
@@ -768,7 +755,7 @@ auto queueSelectedUpdate = [&]() {
         announce(tr("No update available"));
         return;
     }
-    if (!updates.hasDownloadedUpdate(a.id) && a.latestVpkUrl.empty()) {
+    if (!updates.hasDownloadedUpdate(a) && a.latestVpkUrl.empty()) {
         pendingUpdateId = a.id;
         notice.clear();
         noticeUntil = 0;
@@ -806,7 +793,7 @@ auto footerPositions = [&](int index, const UpdateProgress *frameProgress = null
         if (hasAvailableUpdate(a)) {
             action = cursor;
             std::string actionText =
-                updates.hasDownloadedUpdate(a.id) ? tr("Install") : tr("Update");
+                updates.hasDownloadedUpdate(a) ? tr("Install") : tr("Update");
             cursor += 25 + textWidth(queued ? tr("Update queued") : actionText, 15) + 34;
         }
     }

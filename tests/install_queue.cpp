@@ -1,0 +1,199 @@
+// Проверки распаковки и очереди обновлений. Запуск: python3 tests/install_queue.py
+#define main horizonOriginalMain
+#include "../src/main.cpp"
+#undef main
+
+static int failures = 0;
+#define CHECK(x)                                                                                   \
+    do {                                                                                           \
+        if (!(x)) {                                                                                \
+            std::printf("FAIL line %d: %s\n", __LINE__, #x);                                       \
+            ++failures;                                                                            \
+        }                                                                                          \
+    } while (0)
+
+static std::string slurp(const std::string &path) {
+    std::ifstream f(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+}
+static void copyFile(const std::string &from, const std::string &to) {
+    std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing);
+}
+static App app(const std::string &id, const std::string &latest) {
+    App a;
+    a.id = a.title = id;
+    a.version = "1.0";
+    a.latestVersion = latest;
+    a.latestVpkUrl = "https://example.invalid/" + id + "-" + latest;
+    return a;
+}
+template <class F> static bool waitFor(F ready) {
+    for (int i = 0; i < 300; ++i, SDL_Delay(10))
+        if (ready())
+            return true;
+    return false;
+}
+static std::atomic<int> downloads{0};
+static std::atomic<bool> installOk{true};
+static std::string installedContent;
+
+// DEAD00001 всегда недоступен, остальные скачиваются сразу.
+static int fakeDownload(const UpdateJob &job, const std::string &path, UpdateService *self) {
+    ++downloads;
+    UpdateService::setProgress(self, {job.id, job.title, 0, 0, 1, false});
+    if (job.id == "DEAD00001")
+        return -2;
+    copyFile("good.zip", path);
+    return 1;
+}
+static bool fakeInstall(const UpdateJob &job, const std::string &folder) {
+    installedContent = job.version + ":" + slurp(folder + "/eboot.bin");
+    return installOk;
+}
+static void reset() {
+    std::filesystem::remove_all("build");
+    std::filesystem::create_directories(UpdateService::root());
+    downloads = 0;
+    installOk = true;
+}
+static std::vector<std::pair<std::string, bool>> finish(UpdateService &s) {
+    std::vector<std::pair<std::string, bool>> done;
+    CHECK(waitFor([&] { return s.takeCompleted(done); }));
+    return done;
+}
+
+static void testArchives() {
+    CHECK(zipExtractAll("nested.zip", "nested"));
+    CHECK(slurp("nested/eboot.bin") == "root" && slurp("nested/data/eboot.bin") == "nested");
+    std::vector<uint8_t> bytes;
+    CHECK(zipReadEntry("nested.zip", "eboot.bin", bytes) &&
+          std::string(bytes.begin(), bytes.end()) == "root");
+    CHECK(!zipReadEntry("nested.zip", "boot.bin", bytes));
+    CHECK(!zipExtractAll("corrupt.zip", "corrupt"));
+    CHECK(!zipReadEntry("corrupt.zip", "eboot.bin", bytes));
+    CHECK(!zipExtractAll("escape.zip", "escape"));
+    for (int i = 0; i < 400; ++i)
+        if (!zipExtractAll("zero" + std::to_string(i) + ".zip", "zero")) {
+            CHECK(!"valid compressible archive rejected");
+            break;
+        }
+}
+static void testFailedInstallIsDownloadedAgain() {
+    reset();
+    UpdateService s;
+    CHECK(s.start());
+    App a = app("GAME00001", "1.1");
+    installOk = false;
+    CHECK(s.enqueue(a));
+    auto done = finish(s);
+    CHECK(done.size() == 1 && !done[0].second);
+    CHECK(!s.hasDownloadedUpdate(a) && s.hasFailedUpdate(a));
+    CHECK(!s.hasFailedUpdate(app("GAME00001", "1.2")));
+    installOk = true;
+    CHECK(s.enqueue(a));
+    done = finish(s);
+    CHECK(done.size() == 1 && done[0].second && downloads == 2);
+    CHECK(s.takeInstalledVersion(a.id) == "1.1");
+    s.close();
+}
+static void testVersionsAreNotMixed() {
+    reset();
+    UpdateService s;
+    CHECK(s.start());
+    App old = app("GAME00001", "1.1"), fresh = app("GAME00001", "1.2");
+    copyFile("good.zip", UpdateService::root() + "/GAME00001.vpk");
+    CHECK(s.enqueue(old, false));
+    CHECK(waitFor([&] { return s.hasDownloadedUpdate(old) && !s.busy(); }));
+    CHECK(!std::filesystem::exists(UpdateService::root() + "/GAME00001.vpk"));
+    CHECK(!s.hasDownloadedUpdate(fresh));
+    CHECK(s.enqueue(fresh));
+    auto done = finish(s);
+    CHECK(done.size() == 1 && done[0].second && downloads == 2);
+    CHECK(installedContent == "1.2:root" && s.takeInstalledVersion(fresh.id) == "1.2");
+    CHECK(!s.hasDownloadedUpdate(old));
+    // Скачанный выпуск ставится без повторной загрузки.
+    CHECK(s.enqueue(fresh, false));
+    CHECK(waitFor([&] { return s.hasDownloadedUpdate(fresh) && !s.busy(); }));
+    CHECK(s.enqueue(fresh));
+    CHECK(finish(s)[0].second && downloads == 3);
+    s.close();
+}
+static void testDeadServerDoesNotBlockQueue() {
+    reset();
+    UpdateService s;
+    CHECK(s.start());
+    App dead = app("DEAD00001", "2.0");
+    CHECK(s.enqueue(dead) && s.enqueue(app("GAME00002", "2.0")));
+    auto done = finish(s);
+    CHECK(done.size() == 1 && done[0].first == "GAME00002" && done[0].second);
+    CHECK(s.isQueued(dead.id));
+    // Во время ожидания повтора ручная пауза должна срабатывать.
+    CHECK(s.pauseDownload(dead.id) && s.isManuallyPaused(dead.id) && !s.busy());
+    CHECK(s.resumeDownload(dead.id));
+    CHECK(waitFor([&] { return downloads >= 3 && s.isQueued(dead.id); }));
+    // Пропускаем ожидание: после серии сбоев задание уходит на паузу.
+    CHECK(waitFor([&] {
+        SDL_LockMutex(s.mutex);
+        for (auto &job : s.queue)
+            job.retryAt = 0;
+        SDL_CondBroadcast(s.cond);
+        SDL_UnlockMutex(s.mutex);
+        return s.isManuallyPaused(dead.id);
+    }));
+    CHECK(downloads == 2 + UpdateService::maxFailures && !s.busy());
+    s.close();
+}
+static void testQueueSurvivesLaunch() {
+    reset();
+    {
+        UpdateService s;
+        CHECK(s.start());
+        s.pauseRequested = true;
+        CHECK(s.enqueue(app("GAME00001", "1.1")) && s.enqueue(app("GAME00002", "1.1")));
+        StoreRelease r;
+        r.id = "SHOP00001";
+        r.title = "Shop";
+        r.version = "3.0";
+        r.downloadUrl = "https://example.invalid/shop";
+        CHECK(s.enqueueStore(r));
+        CHECK(s.pauseForLaunch());
+        s.close();
+    }
+    CHECK(UpdateService::loadPendingJobs().size() == 3);
+    UpdateService s;
+    CHECK(s.start());
+    // Новая загрузка до восстановления не должна затереть сохраненные.
+    s.pauseRequested = true;
+    CHECK(s.enqueue(app("GAME00003", "1.1")));
+    CHECK(UpdateService::loadPendingJobs().size() == 4);
+    s.restorePausedDownload();
+    SDL_LockMutex(s.mutex);
+    CHECK(s.queue.size() == 4 && s.queue[0].id == "GAME00001" && s.queue[2].storeInstall &&
+          s.queue[2].packageId == "SHOP00001");
+    SDL_UnlockMutex(s.mutex);
+    s.resumeAfterLaunchFailure();
+    std::vector<std::pair<std::string, bool>> all, part;
+    CHECK(waitFor([&] {
+        if (s.takeCompleted(part)) {
+            all.insert(all.end(), part.begin(), part.end());
+            part.clear();
+        }
+        return all.size() == 4;
+    }));
+    for (const auto &result : all)
+        CHECK(result.second);
+    s.close();
+    CHECK(UpdateService::loadPendingJobs().empty());
+}
+
+int main() {
+    UpdateService::testDownload = fakeDownload;
+    UpdateService::testInstall = fakeInstall;
+    testArchives();
+    testFailedInstallIsDownloadedAgain();
+    testVersionsAreNotMixed();
+    testDeadServerDoesNotBlockQueue();
+    testQueueSurvivesLaunch();
+    std::printf("%s\n", failures ? "install queue: FAIL" : "install queue: PASS");
+    return failures ? 1 : 0;
+}

@@ -661,7 +661,7 @@ if (oledOff) {
                            ? (queuedAction ? tr("Installation queued") : tr("Install"))
                            : (queuedAction
                                   ? tr("Update queued")
-                                  : (updates.hasDownloadedUpdate(apps[current].id) ? tr("Install")
+                                  : (updates.hasDownloadedUpdate(apps[current]) ? tr("Install")
                                                                                    : tr("Update"))),
                        queuedAction ? 100 : 220);
             prompt(6, moveX, "Move");

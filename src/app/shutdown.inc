@@ -85,7 +85,8 @@ if (fullResetRequested) {
     const char *files[] = {"settings.txt", "favorites.txt", "categories.txt", "categories.txt.names", "psvitaalive_cache.tsv", "last_launches.txt",
                            "resume_selection.txt", "playtime.tsv", "play_session.txt",
                            "apps_cache.tsv", "meta_cache.tsv", "meta_check_time.txt",
-                           "store_versions.tsv", "performance.log", "build/update_resume.tsv"};
+                           "store_versions.tsv", "performance.log", "build/update_resume.tsv",
+                           "build/update_queue.tsv"};
     for (const char *file : files)
         for (const char *suffix : {"", ".bak", ".tmp"})
             std::remove((std::string(file) + suffix).c_str());

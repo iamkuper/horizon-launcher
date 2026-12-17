@@ -122,16 +122,16 @@ static bool zipReadEntry(const std::string &path, const std::string &wanted,
     if ((size_t)f.gcount() != cd.size())
         return false;
     for (size_t p = 0; p + 46 <= cd.size() && u32(cd, p) == 0x02014b50u;) {
-        uint16_t flags = u16(cd, p + 8), method = u16(cd, p + 10), nameLen = u16(cd, p + 28),
-                 extraLen = u16(cd, p + 30), commentLen = u16(cd, p + 32);
+        uint16_t method = u16(cd, p + 10), nameLen = u16(cd, p + 28), extraLen = u16(cd, p + 30),
+                 commentLen = u16(cd, p + 32);
+        uint32_t expectedCrc = u32(cd, p + 16);
         uint32_t comp = u32(cd, p + 20), raw = u32(cd, p + 24), local = u32(cd, p + 42);
         size_t next = p + 46u + nameLen + extraLen + commentLen;
         if (next > cd.size())
             return false;
         std::string name((char *)cd.data() + p + 46, nameLen);
-        if (name == wanted ||
-            name.size() > wanted.size() &&
-                name.compare(name.size() - wanted.size(), wanted.size(), wanted) == 0) {
+        // Только точное имя: одноименный файл из подкаталога не должен подменять искомый.
+        if (name == wanted) {
             if (comp > 256 * 1024 * 1024u || raw > 256 * 1024 * 1024u ||
                 (uint64_t)local + 30 > (uint64_t)fileSize)
                 return false;
@@ -152,7 +152,8 @@ static bool zipReadEntry(const std::string &path, const std::string &wanted,
                 return false;
             if (method == 0) {
                 output = std::move(packed);
-                return output.size() == raw;
+                return output.size() == raw &&
+                       crc32(0L, output.data(), (uInt)output.size()) == expectedCrc;
             }
             if (method == 8) {
                 int decoded = 0;
@@ -165,7 +166,7 @@ static bool zipReadEntry(const std::string &path, const std::string &wanted,
                 }
                 output.assign((uint8_t *)bytes, (uint8_t *)bytes + decoded);
                 stbi_image_free((stbi_uc *)bytes);
-                return true;
+                return crc32(0L, output.data(), (uInt)output.size()) == expectedCrc;
             }
             return false;
         }
@@ -207,79 +208,8 @@ static bool safeZipPath(const std::string &name) {
     return true;
 }
 
-// Распаковывает содержимое архива в заданный каталог.
-static bool zipExtractAll(const std::string &archive, const std::string &destination) {
-    PerformanceScope perfScope("archive.extract");
-    std::ifstream f(archive, std::ios::binary);
-    if (!f)
-        return false;
-    f.seekg(0, std::ios::end);
-    std::streamoff fileSize = f.tellg();
-    if (fileSize < 22)
-        return false;
-    size_t tailSize = (size_t)std::min<std::streamoff>(fileSize, 65557);
-    std::vector<uint8_t> tail(tailSize);
-    f.seekg(fileSize - (std::streamoff)tailSize);
-    f.read((char *)tail.data(), tail.size());
-    if ((size_t)f.gcount() != tail.size())
-        return false;
-    size_t eocd = tail.size();
-    for (size_t p = tail.size() - 22;; --p) {
-        if (u32(tail, p) == 0x06054b50u && p + 22u + u16(tail, p + 20) == tail.size()) {
-            eocd = p;
-            break;
-        }
-        if (p == 0)
-            break;
-    }
-    if (eocd == tail.size())
-        return false;
-    uint32_t cdSize = u32(tail, eocd + 12), cdOffset = u32(tail, eocd + 16);
-    if (cdOffset == 0xffffffffu || cdSize == 0xffffffffu || cdSize > 32 * 1024 * 1024u ||
-        (uint64_t)cdOffset + cdSize > (uint64_t)fileSize)
-        return false;
-    std::vector<uint8_t> cd(cdSize);
-    f.clear();
-    f.seekg(cdOffset);
-    f.read((char *)cd.data(), cd.size());
-    if ((size_t)f.gcount() != cd.size())
-        return false;
-    makeDirectories(destination);
-    for (size_t p = 0; p + 46 <= cd.size() && u32(cd, p) == 0x02014b50u;) {
-        uint16_t nameLen = u16(cd, p + 28), extraLen = u16(cd, p + 30),
-                 commentLen = u16(cd, p + 32);
-        size_t next = p + 46u + nameLen + extraLen + commentLen;
-        if (next > cd.size())
-            return false;
-        std::string name((char *)cd.data() + p + 46, nameLen);
-        p = next;
-        if (!safeZipPath(name))
-            return false;
-        std::string outPath = destination + "/" + name;
-        if (name.back() == '/' || name.back() == '\\') {
-            makeDirectories(outPath);
-            continue;
-        }
-        std::vector<uint8_t> bytes;
-        if (!zipReadEntry(archive, name, bytes))
-            return false;
-        size_t slash = outPath.find_last_of("/\\");
-        if (slash != std::string::npos)
-            makeDirectories(outPath.substr(0, slash));
-        std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
-        if (!out)
-            return false;
-        out.write((const char *)bytes.data(), (std::streamsize)bytes.size());
-        out.close();
-        if (!out)
-            return false;
-    }
-    return true;
-}
-
-// Распаковываем игровые данные потоком, чтобы не держать большие файлы в памяти Vita.
-// Распаковывает игровые данные в разрешенный каталог назначения.
-static bool extractGameFiles(const std::string &archive, const std::string &destination) {
+// Распаковывает архив потоком с проверкой CRC, чтобы не держать большие файлы в памяти Vita.
+static bool extractArchive(const std::string &archive, const std::string &destination) {
     std::ifstream f(archive, std::ios::binary);
     if (!f)
         return false;
@@ -379,11 +309,16 @@ static bool extractGameFiles(const std::string &archive, const std::string &dest
             }
             z.next_in = inBuf;
             z.avail_in = (uInt)count;
-            while (ok && z.avail_in) {
+            while (ok) {
                 z.next_out = outBuf;
                 z.avail_out = sizeof outBuf;
                 status = inflate(&z, Z_NO_FLUSH);
                 size_t n = sizeof outBuf - z.avail_out;
+                // Входной блок исчерпан и ожидающих данных нет: читаем следующий.
+                if (status == Z_BUF_ERROR && !n) {
+                    status = Z_OK;
+                    break;
+                }
                 if (status != Z_OK && status != Z_STREAM_END) {
                     ok = false;
                     break;
@@ -402,6 +337,9 @@ static bool extractGameFiles(const std::string &archive, const std::string &dest
                         ok = false;
                     break;
                 }
+                // Полный выходной буфер означает, что inflate мог удержать часть данных.
+                if (!z.avail_in && z.avail_out)
+                    break;
             }
             if (status == Z_STREAM_END)
                 break;
@@ -422,6 +360,18 @@ static bool extractGameFiles(const std::string &archive, const std::string &dest
         }
     }
     return true;
+}
+
+// Распаковывает содержимое VPK в заданный каталог.
+static bool zipExtractAll(const std::string &archive, const std::string &destination) {
+    PerformanceScope perfScope("archive.extract");
+    makeDirectories(destination);
+    return extractArchive(archive, destination);
+}
+
+// Распаковывает игровые данные в разрешенный каталог назначения.
+static bool extractGameFiles(const std::string &archive, const std::string &destination) {
+    return extractArchive(archive, destination);
 }
 
 // Убирает служебные приставки и лишние обозначения из отображаемого названия.

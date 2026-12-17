@@ -313,7 +313,8 @@ auto queueAvailableUpdates = [&]() {
         return;
     for (const App &app : apps)
         if (hasAvailableUpdate(app) && !app.latestVpkUrl.empty() &&
-            (!updates.hasDownloadedUpdate(app.id) || settings.autoInstallUpdates))
+            !updates.hasFailedUpdate(app) &&
+            (!updates.hasDownloadedUpdate(app) || settings.autoInstallUpdates))
             updates.enqueue(app, settings.autoInstallUpdates);
 };
 if (settings.values[8] && deviceStatus.network == 1)
