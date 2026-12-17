@@ -677,8 +677,7 @@ auto opensDownloads = [&](const SDL_Event &e) {
     if (e.type != SDL_MOUSEBUTTONUP || e.button.button != SDL_BUTTON_LEFT)
         return false;
     const SDL_Point point{e.button.x, e.button.y};
-    const SDL_Rect box = downloadPlate().box;
-    return SDL_PointInRect(&point, &box) == SDL_TRUE;
+    return downloadsAvailable() && SDL_PointInRect(&point, &downloadPlateBox) == SDL_TRUE;
 };
 
 auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {

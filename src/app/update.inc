@@ -150,7 +150,16 @@ if (localStoreReady || storeCatalogSync.take(refreshedStore)) {
     redraw = true;
 }
 std::vector<StoreIconLoader::Ready> readyStoreCards;
-if (storeIconLoader.takeReady(readyStoreCards) && storeOpen) {
+const bool storeImagesReady = storeIconLoader.takeReady(readyStoreCards);
+if (!downloadsOpen && !taskIcons.empty())
+    clearTaskIcons();
+for (const auto &ready : readyStoreCards)
+    for (auto &entry : taskIcons)
+        if (!entry.second.texture && entry.second.path == ready.path) {
+            entry.second.texture = storeTextureFromRgba(ready.rgba, ready.w, ready.h);
+            redraw = true;
+        }
+if (storeImagesReady && storeOpen) {
     for (auto &ready : readyStoreCards) {
         if (ready.w == galleryW && ready.h == galleryH) {
             if (storeDetail >= 0 &&

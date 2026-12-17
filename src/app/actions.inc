@@ -278,12 +278,61 @@ auto downloadsFooter = [&](const std::vector<DownloadTask> &tasks) {
     }
     return footer;
 };
+// Иконки экрана загрузок. Живут, пока экран открыт.
+struct TaskIcon {
+    SDL_Texture *texture = nullptr;
+    // Иконка релиза, которую готовит фоновый загрузчик магазина.
+    std::string url, path, releaseId;
+    size_t catalogSize = 0;
+    bool searched = false;
+};
+std::map<std::string, TaskIcon> taskIcons;
+auto clearTaskIcons = [&]() {
+    for (auto &entry : taskIcons)
+        if (entry.second.texture)
+            SDL_DestroyTexture(entry.second.texture);
+    taskIcons.clear();
+};
+auto taskIcon = [&](const std::string &id) -> SDL_Texture * {
+    TaskIcon &icon = taskIcons[id];
+    // Каталог может загрузиться позже экрана, тогда ищем еще раз.
+    if (!icon.texture && icon.path.empty() &&
+        (!icon.searched || icon.catalogSize != storeReleases.size())) {
+        icon.searched = true;
+        icon.catalogSize = storeReleases.size();
+        auto app = std::find_if(apps.begin(), apps.end(), [&](const App &a) { return a.id == id; });
+        if (app != apps.end())
+            if (SDL_Surface *surface = decodeCoverSurface(*app)) {
+                icon.texture = SDL_CreateTextureFromSurface(renderer, surface);
+                SDL_FreeSurface(surface);
+                if (icon.texture)
+                    SDL_SetTextureScaleMode(icon.texture, SDL_ScaleModeLinear);
+            }
+        if (!icon.texture)
+            for (const StoreRelease &release : storeReleases)
+                if (!release.icon.empty() &&
+                    (release.id == id || UpdateService::storeJobId(release.id) == id)) {
+                    icon.url = release.icon;
+                    icon.path = storeIconCachePath(storeAssetDir, release);
+                    icon.releaseId = release.id;
+                    break;
+                }
+    }
+    if (!icon.texture && !icon.path.empty())
+        storeIconLoader.request(icon.url, icon.path, icon.releaseId, storeTitleIconSize,
+                                storeTitleIconSize, 4);
+    return icon.texture;
+};
 // Плашка текущей задачи. Поверх диалогов и клавиатуры ее не показываем.
 struct DownloadPlate {
     SDL_Rect box{0, 0, 0, 0};
     std::string label;
-    float ratio = 0.f;
 };
+// Плашка стоит в одной строке с подсказками, поэтому отрисовка запоминает их правый край
+// и место плашки, а нажатие проверяет то, что видно на экране.
+int footerRight = 0;
+constexpr int plateKeySize = 36;
+SDL_Rect downloadPlateBox{0, 0, 0, 0};
 auto downloadsAvailable = [&]() {
     return !downloadsOpen && !configureOpen && !renameOpen && !uninstallConfirm &&
            !fullResetConfirm && !categoryPicker && !aboutOpen && !storeIntroPhase &&
@@ -299,15 +348,17 @@ auto downloadPlate = [&]() {
         return plate;
     const DownloadTask &task = tasks[0];
     plate.label = taskState(task);
-    if (task.state == DownloadTask::downloading && task.total) {
-        plate.ratio = std::min(1.f, (float)((double)task.received / (double)task.total));
-        plate.label += " " + std::to_string((int)(plate.ratio * 100.f)) + "%";
-    }
-    plate.label += ": " + fitTextToWidth(taskTitle(task), 13, 190);
-    if (tasks.size() > 1)
-        plate.label += "  +" + std::to_string(tasks.size() - 1);
-    const int width = textWidth(plate.label, 13) + 24 + textWidth("SELECT", 10) + 22;
-    plate.box = {910 - width, 466, width, 28};
+    if (task.state == DownloadTask::downloading && task.total)
+        plate.label += " " + std::to_string(std::min<uint64_t>(100, task.received * 100 / task.total)) + "%";
+    const std::string others = tasks.size() > 1 ? "  +" + std::to_string(tasks.size() - 1) : "";
+    const int frameWidth = 12 + 10 + plateKeySize + 8;
+    // Название сокращаем до свободного места, а если его почти нет, убираем.
+    const int room = 910 - footerRight - 20 - frameWidth - textWidth(plate.label + ": " + others, 13);
+    if (room >= 50)
+        plate.label += ": " + fitTextToWidth(taskTitle(task), 13, std::min(190, room));
+    plate.label += others;
+    const int width = textWidth(plate.label, 13) + frameWidth;
+    plate.box = {910 - width, 496, width, 28};
     return plate;
 };
 auto downloadsPause = [&]() {

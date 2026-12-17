@@ -24,6 +24,7 @@ if (trophyDb) {
 curl_global_cleanup();
 networkBootstrap.close();
 #endif
+clearTaskIcons();
 for (SDL_Texture *texture : storeCardTextures)
     if (texture)
         SDL_DestroyTexture(texture);
