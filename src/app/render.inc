@@ -1060,7 +1060,11 @@ if (!menuBackdrop.empty()) {
             cover = load(decodeCoverSurface(*app));
     }
     SDL_RenderCopy(renderer, game, nullptr, nullptr);
-    GameMenu::draw(app == apps.end() ? menuGame : displayAppTitle(*app), cover, menuItem);
+    GameMenu::draw(app == apps.end() ? menuGame : displayAppTitle(*app), cover, menuItem, 85 * 60,
+                    deviceStatus,
+                    menuDownload ? GameMenu::Download{"Need for Speed: Most Wanted", 734003200u,
+                                                      1748000000u, 2.4 * 1024 * 1024}
+                                 : GameMenu::Download{});
 }
 const auto perfPresentStart = perfTrace.stamp();
 SDL_RenderPresent(renderer);
