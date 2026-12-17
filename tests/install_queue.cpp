@@ -235,6 +235,28 @@ static void testBackupsAreRead() {
     CHECK(readCustomNames("names.tsv")["GAME00001"] == "My name");
 }
 
+// Обложки хранятся по индексу приложения, поэтому новые метаданные не должны менять порядок apps.
+static void testMetadataKeepsCoverIndices() {
+    std::vector<App> apps;
+    for (const char *id : {"ZETA00001", "ALPHA0001", "BETA00001"}) {
+        App a;
+        a.id = a.title = id;
+        apps.push_back(a);
+    }
+    { std::ofstream("alive.tsv") << "ZETA00001\tHB\tZeta\tDescription\t\tPSVitaAlive\t\n"; }
+    std::unordered_map<std::string, MetaCacheEntry> meta;
+    meta["ALPHA0001"].id = "ALPHA0001";
+    meta["ALPHA0001"].description = "New";
+    applyPsvitaAliveCatalog(apps, "alive.tsv", false);
+    applyMetaCache(apps, meta, false);
+    CHECK(apps[1].description == "New");
+    CHECK(apps[0].id == "ZETA00001" && apps[1].id == "ALPHA0001" && apps[2].id == "BETA00001");
+    // На экране карточки все равно идут по названию.
+    std::vector<int> visible = {0, 1, 2};
+    sortRecent(visible, apps, {}, 0);
+    CHECK((visible == std::vector<int>{1, 2, 0}));
+}
+
 int main() {
     UpdateService::testDownload = fakeDownload;
     UpdateService::testInstall = fakeInstall;
@@ -245,6 +267,7 @@ int main() {
     testQueueSurvivesLaunch();
     testIncompleteGameData();
     testBackupsAreRead();
+    testMetadataKeepsCoverIndices();
     std::printf("%s\n", failures ? "install queue: FAIL" : "install queue: PASS");
     return failures ? 1 : 0;
 }

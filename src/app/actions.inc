@@ -378,9 +378,10 @@ auto changeSetting = [&](int direction) {
                 a.wrappedDescReady = false;
             for (auto &a : apps)
                 setVpkFallbackDescription(a);
-            applyPsvitaAliveCatalog(apps, psvitaAlivePath);
+            // Не меняем порядок apps: атлас и загрузчик обложек хранят индексы приложений.
+            applyPsvitaAliveCatalog(apps, psvitaAlivePath, false);
             customizeStore(apps);
-            applyMetaCache(apps, metaCache);
+            applyMetaCache(apps, metaCache, false);
             applyStoreUpdates(apps, storeReleases);
         }
         if (row == 1) {

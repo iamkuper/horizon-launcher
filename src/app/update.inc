@@ -406,8 +406,9 @@ if (metaAsync) {
         std::string prevId = (!visible.empty() && selected >= 0 && selected < (int)visible.size())
                                  ? apps[visible[selected]].id
                                  : "";
-        applyPsvitaAliveCatalog(apps, psvitaAlivePath);
-        applyMetaCache(apps, metaCache);
+        // Не меняем порядок apps: атлас и загрузчик обложек хранят индексы приложений.
+        applyPsvitaAliveCatalog(apps, psvitaAlivePath, false);
+        applyMetaCache(apps, metaCache, false);
         applyStoreUpdates(apps, storeReleases);
         refresh(false);
         if (!prevId.empty()) {
