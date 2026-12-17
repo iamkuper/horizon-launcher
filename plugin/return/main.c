@@ -378,7 +378,7 @@ int module_start(SceSize size, const void *data) {
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     sceIoMkdir(FOLDER, 0777);
-    writeFile(LOG, "Horizon Return 7\n", SCE_O_TRUNC);
+    writeFile(LOG, "Horizon Return 8\n", SCE_O_TRUNC);
     writeFile(STARTING, "1", SCE_O_TRUNC);
     // Без защитного файла не работаем.
     if (!exists(STARTING))

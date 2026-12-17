@@ -21,3 +21,7 @@ HorizonCover:
       functions:
         - horizonHomePoll
         - horizonHomeListen
+    HorizonLaunch:
+      syscall: true
+      functions:
+        - horizonLaunchCover

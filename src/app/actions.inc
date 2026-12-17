@@ -179,8 +179,15 @@ auto launchApp = [&](int index) {
         }
     }
     traceAppTransition("launch.menu.ready", a.id.c_str());
+    // Вместо анимации LiveArea показываем черный экран. Системные приложения рисуют иначе, их не трогаем.
+    if (a.id.compare(0, 4, "NPXS") != 0) {
+        char detail[24];
+        std::snprintf(detail, sizeof detail, "%d", horizonLaunchCover(10000));
+        traceAppTransition("launch.cover", detail);
+    }
     int result = requestAppLaunch(a.id);
     if (result < 0) {
+        horizonLaunchCover(0);
         std::remove(returnMark);
         UpdateService::takeBack();
         updates.resumeAfterLaunchFailure();

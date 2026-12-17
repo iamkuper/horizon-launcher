@@ -24,4 +24,9 @@ int horizonMenuError(void);
 int horizonHomePoll(void);
 // Вызывает плагин возврата. 1 - Horizon с этим номером недавно отвечал. listen разрешает ловить PS.
 int horizonHomeListen(int pid, int listen);
+
+// Библиотека HorizonLaunch, отдельная, чтобы Horizon работал и с прежним плагином.
+// Horizon вызывает перед запуском игры: LiveArea скрыта до ее первых кадров, но не дольше limitMs.
+// 0 отменяет, если запуск не удался.
+int horizonLaunchCover(int limitMs);
 #endif

@@ -20,7 +20,8 @@ enum { maxLimitMs = 10000, appSettleUs = 4000000 };
 static tai_hook_ref_t frameRef;
 static SceUID frameHook = -1, eventHandler = -1;
 static volatile SceUID shell, game, gameGuid;
-static volatile int hidden;
+static volatile int hidden, launching; // launching: ждем кадров игры, а не Horizon.
+static volatile SceUID launcher;
 static volatile SceInt64 limitUs, until, appSince;
 
 // Меню. Память: картинки, запас под пунктами для перерисовки, одна строка кадра.
@@ -151,6 +152,7 @@ static void leaveMenu(int close) {
         // Пока игра закрывается, вместо ее кадров черный экран.
         // Слой LiveArea прячем сразу: оболочка может показать его раньше, чем процесс игры завершится.
         closingUntil = ksceKernelGetSystemTimeWide() + closeLimitUs;
+        launching = 0;
         appSince = 0;
         until = closingUntil;
         hidden = 1;
@@ -251,22 +253,23 @@ static int hookFrame(int head, int index, const SceDisplayFrameBuf *frame, int s
     }
     if (hidden) {
         if (now >= until) {
-            hidden = 0;
+            hidden = launching = 0;
         } else if (pid == shell) {
             // Слой 1 принадлежит оболочке. Без кадра он не показывается.
             if (index == 1) {
                 if (!frame && appSince)
-                    hidden = 0;
+                    hidden = launching = 0;
                 frame = NULL;
             }
-        } else if (index == 0 && frame && pid != game && pid != gameGuid) {
+        } else if (index == 0 && frame && pid > 0 && pid != KERNEL_PID &&
+                   (launching ? pid != launcher : pid != game && pid != gameGuid)) {
             // Новое приложение уже рисует, его кадры видны под скрытым слоем. Черный экран уйдет, когда
             // оболочка закончит анимацию и сама уберет свой слой, иначе ее хвост мелькнет на экране.
             // Срок нужен на случай, если оболочка этого не сделает.
             if (!appSince)
                 appSince = now;
             else if (now - appSince > appSettleUs)
-                hidden = 0;
+                hidden = launching = 0;
         }
     }
     return TAI_CONTINUE(int, frameRef, head, index, frame, sync);
@@ -279,6 +282,7 @@ static int gameClosed(SceUID pid, SceProcEventInvokeParam1 *event, int unknown) 
         menuOpen = listening = 0;
         suspended = 0;
         closingUntil = 0;
+        launching = 0;
         appSince = 0;
         until = ksceKernelGetSystemTimeWide() + limitUs;
         hidden = 1;
@@ -323,7 +327,9 @@ static void clear(void) {
     closingUntil = frameAt = 0;
     resumeGame();
     game = gameGuid = 0;
-    hidden = 0;
+    // Плагин возврата замечает игру, пока она еще запускается: черный экран не прерываем.
+    if (!launching)
+        hidden = 0;
 }
 
 int horizonCoverArm(int pid, int limitMs) {
@@ -352,6 +358,7 @@ int horizonCoverOff(void) {
     int state, result = -1;
     ENTER_SYSCALL(state);
     if (shell && ksceKernelGetProcessId() == shell) {
+        launching = 0;
         clear();
         result = 0;
     }
@@ -451,6 +458,33 @@ int horizonHomeListen(int pid, int listen) {
     return result;
 }
 
+int horizonLaunchCover(int limitMs) {
+    int state, result = -1;
+    ENTER_SYSCALL(state);
+    const SceUID caller = ksceKernelGetProcessId();
+    if (home && (caller == home || caller == homeGuid)) {
+        if (limitMs > 0) {
+            if (frameHook < 0)
+                runInstall(install);
+            if (frameHook >= 0) {
+                hidden = 0;
+                launcher = caller;
+                appSince = 0;
+                until = ksceKernelGetSystemTimeWide() +
+                        (SceInt64)(limitMs < maxLimitMs ? limitMs : maxLimitMs) * 1000;
+                launching = 1;
+                hidden = 1;
+                result = 0;
+            }
+        } else {
+            launching = hidden = 0;
+            result = 0;
+        }
+    }
+    EXIT_SYSCALL(state);
+    return result;
+}
+
 void _start() __attribute__((weak, alias("module_start")));
 int module_start(SceSize size, const void *data) {
     (void)size;
@@ -461,7 +495,7 @@ int module_start(SceSize size, const void *data) {
 int module_stop(SceSize size, const void *data) {
     (void)size;
     (void)data;
-    homeListening = 0;
+    homeListening = launching = 0;
     clear();
     if (menuWorker >= 0) {
         menuRunning = 0;
