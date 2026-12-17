@@ -281,6 +281,9 @@ struct StartupTrace {
     void begin() {
         startedUs = sceKernelGetSystemTimeWide();
         sceIoMkdir(HORIZON_DATA_DIR "", 0777);
+        // Прошлый лог нужен, чтобы разобрать зависание после перезапуска.
+        sceIoRemove(HORIZON_DATA_DIR "/startup_prev.log");
+        sceIoRename(HORIZON_DATA_DIR "/startup.log", HORIZON_DATA_DIR "/startup_prev.log");
         fd = sceIoOpen(HORIZON_DATA_DIR "/startup.log", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC,
                        0777);
         mark("process.begin");
