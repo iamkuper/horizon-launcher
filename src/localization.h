@@ -108,6 +108,8 @@ static std::string tr(const std::string &value) {
         {"TRY ANOTHER CATEGORY", "ВЫБЕРИТЕ ДРУГУЮ КАТЕГОРИЮ"},
         {"Could not save category", "Не удалось сохранить категорию"},
         {"Category updated", "Категория изменена"},
+        {"Scanning applications...", "Обновляю список..."},
+        {"Could not save name", "Не удалось сохранить название"},
         {"Could not save settings", "Не удалось сохранить настройки"},
         {"Wait for FTP transfer", "Дождитесь завершения передачи FTP"},
         {"Library refreshed", "Список приложений обновлён"},
