@@ -560,6 +560,15 @@ static bool httpGetJson(const std::string &url, std::string &outBody, long &outH
         curl_easy_cleanup(curl);
         return false;
     }
+    if (appClosing.load()) {
+        curl_easy_cleanup(curl);
+        return false;
+    }
+    auto stopOnExit = [](void *, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
+        return appClosing.load() ? 1 : 0;
+    };
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, +stopOnExit);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     // Пустая строка разрешает все сжатия, с которыми собрана libcurl.
     curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");

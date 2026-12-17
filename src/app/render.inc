@@ -1079,3 +1079,6 @@ if (shot && maxFrames > 0 && ++frame >= maxFrames) {
 }
 if (!shot)
     frame++;
+// Сообщение о перезапуске уже на экране, теперь закрываемся.
+if (restartRequested)
+    quit = true;

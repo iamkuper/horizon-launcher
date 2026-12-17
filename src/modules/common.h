@@ -26,6 +26,9 @@ static constexpr const char *pkgjId = "PKGJ00000";
 static const char *tabNames[] = {"All", "Homebrew", "Vita", "PSP", "PSOne", "App"};
 static constexpr int tabCount = sizeof(tabNames) / sizeof(tabNames[0]);
 
+// Лаунчер закрывается: фоновые сетевые запросы прерываются, чтобы не задерживать выход.
+static std::atomic<bool> appClosing{false};
+
 struct App {
     std::string id, title, category;
     uint32_t accent = 0;

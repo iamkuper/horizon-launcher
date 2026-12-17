@@ -219,7 +219,7 @@ bool uninstallConfirm = false;
 Uint32 renameStarted = 0;
 std::string configureId, renameDraft;
 std::shared_ptr<AppSizeJob> configureSize;
-bool fullResetConfirm = false, fullResetRequested = false;
+bool fullResetConfirm = false, fullResetRequested = false, restartRequested = false;
 int settingsChoice = 0;
 int categoryChoice = 0, categoryItem = -1;
 
@@ -960,29 +960,16 @@ auto changeSetting = [&](int direction) {
             announce("Wait for deletion to finish");
             return;
         }
-#ifdef __vita__
         // Установку прерывать нельзя, а загрузка сохранит состояние и продолжится после перезапуска.
         if (!updates.pauseForLaunch()) {
             updates.resumeAfterLaunchFailure();
             announce("Wait for update to finish");
             return;
         }
-        if (coverAsync)
-            coverLoader.pauseAndWait();
-        clocks.restore();
-        ftp.stop();
-        int result = sceAppMgrLoadExec("app0:eboot.bin", nullptr, nullptr);
-        if (result < 0) {
-            updates.resumeAfterLaunchFailure();
-            if (coverAsync)
-                coverLoader.resume();
-            announce("Could not restart Horizon");
-            if (settings.values[8])
-                ftp.update(deviceStatus);
-        }
-#else
-        announce("Restart is available on Vita");
-#endif
+        // Новый процесс запускаем только после полного закрытия графики, сети и потоков,
+        // иначе система не может завершить прежний и зависает.
+        restartRequested = true;
+        announce("Restarting Horizon...");
     } else if (row == 14)
         aboutOpen = true;
 };
