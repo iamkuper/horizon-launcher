@@ -15,7 +15,7 @@
 #include "cover.h"
 #include "menu.h"
 
-enum { maxLimitMs = 10000, appSettleUs = 500000 };
+enum { maxLimitMs = 10000, appSettleUs = 4000000 };
 
 static tai_hook_ref_t frameRef;
 static SceUID frameHook = -1, eventHandler = -1;
@@ -145,7 +145,11 @@ static void leaveMenu(int close) {
         ksceKernelDelayThread(pollUs);
     if (close && menuOpen) {
         // Пока игра закрывается, вместо ее кадров черный экран.
+        // Слой LiveArea прячем сразу: оболочка может показать его раньше, чем процесс игры завершится.
         closingUntil = ksceKernelGetSystemTimeWide() + closeLimitUs;
+        appSince = 0;
+        until = closingUntil;
+        hidden = 1;
         closeChosen = 1;
     }
     menuOpen = 0;
@@ -250,7 +254,9 @@ static int hookFrame(int head, int index, const SceDisplayFrameBuf *frame, int s
                 frame = NULL;
             }
         } else if (index == 0 && frame && pid != game && pid != gameGuid) {
-            // Новое приложение уже рисует: даем оболочке закончить переход и убираем черный экран.
+            // Новое приложение уже рисует, его кадры видны под скрытым слоем. Черный экран уйдет, когда
+            // оболочка закончит анимацию и сама уберет свой слой, иначе ее хвост мелькнет на экране.
+            // Срок нужен на случай, если оболочка этого не сделает.
             if (!appSince)
                 appSince = now;
             else if (now - appSince > appSettleUs)
