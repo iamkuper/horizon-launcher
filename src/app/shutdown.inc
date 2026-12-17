@@ -104,6 +104,13 @@ auto restartProcess = [&]() {
     sceKernelExitProcess(0);
 };
 #endif
+#ifdef __vita__
+// Все уже закрыто и записано, поэтому процесс завершаем сразу.
+if (exitRequested) {
+    traceAppTransition("launcher.exit", "livearea");
+    sceKernelExitProcess(0);
+}
+#endif
 if (restartRequested) {
 #ifdef __vita__
     restartProcess();

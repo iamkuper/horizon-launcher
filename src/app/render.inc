@@ -1054,10 +1054,8 @@ if (!menuBackdrop.empty()) {
                                 [&](const App &value) { return value.id == menuGame; });
         art = GameMenu::build(menuGame, app == apps.end() ? menuGame : displayAppTitle(*app),
                               app == apps.end() ? nullptr : decodeCoverSurface(*app),
-                              menuDownload ? GameMenu::Download{"Need for Speed: Most Wanted",
-                                                                734003200u, 1748000000u,
-                                                                2.4 * 1024 * 1024}
-                                           : GameMenu::Download{});
+                              menuDownload ? std::vector<std::string>{"Need for Speed: Most Wanted"}
+                                           : std::vector<std::string>{});
         if (SDL_Surface *loaded = SDL_LoadBMP(menuBackdrop.c_str())) {
             game = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_ABGR8888, 0);
             SDL_FreeSurface(loaded);
@@ -1074,7 +1072,8 @@ if (!menuBackdrop.empty()) {
     const time_t clock = time(nullptr);
     const struct tm *local = localtime(&clock);
     // На Mac нет данных о Wi-Fi, поэтому показываем пример сигнала.
-    const MenuStatus status{local->tm_hour, local->tm_min, deviceStatus.battery, 3, 0, 85};
+    const MenuStatus status{local->tm_hour, local->tm_min, deviceStatus.battery, 3, 0, 85,
+                            menuDownload ? 0 : -1, 41, 65};
     MenuPlaces places, panel;
     menuLayout(&places, menu, &status);
     menuPanel(&panel, menu, menuItem);
@@ -1174,6 +1173,6 @@ if (shot && maxFrames > 0 && ++frame >= maxFrames) {
 }
 if (!shot)
     frame++;
-// Сообщение о перезапуске уже на экране, теперь закрываемся.
-if (restartRequested)
+// Сообщение о перезапуске или выходе уже на экране, теперь закрываемся.
+if (restartRequested || exitRequested)
     quit = true;

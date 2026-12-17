@@ -5,25 +5,30 @@
 #include <stdint.h>
 
 enum {
-    menuMagic = 0x314E4D48, // HMN1
+    menuMagic = 0x324E4D48, // HMN2
     menuWidth = 960,
     menuHeight = 544,
-    menuArtLimit = 256 * 1024,
+    menuArtLimit = 384 * 1024,
     menuKeep = 38, // 15% яркости от 256: игра затемнена на 85%.
     // Часть экрана, которая меняется при выборе пункта.
     menuPanelX = 310, menuPanelY = 318, menuPanelW = 340, menuPanelH = 146,
-    menuPlacesLimit = 32
+    menuPlacesLimit = 64,
+    menuLoadTitles = 12 // Названия загрузок, остальные показываем без названия.
 };
 
 enum MenuSpriteId {
-    menuCover, menuTitle, menuPanelResume, menuPanelClose, menuHints, menuDownload,
+    menuCover, menuTitle, menuPanelResume, menuPanelClose, menuHints,
     menuPlayPrefix, menuPlayLess, menuPlayHours, menuPlayMinutes,
+    // Тег загрузки: подложка со значком растягивается по середине под длину строки.
+    menuLoadPill, menuLoadGap, menuLoadPercent, menuLoadLess, menuLoadHours, menuLoadMinutes,
     menuBattery, menuNoBattery, menuPlane, menuColon,
     menuWifi,                         // 4 уровня сигнала.
     menuDigitClock = menuWifi + 4,    // По 10 цифр.
     menuDigitPlay = menuDigitClock + 10,
     menuDigitBattery = menuDigitPlay + 10,
-    menuSpriteCount = menuDigitBattery + 10
+    menuDigitLoad = menuDigitBattery + 10,
+    menuLoadTitle = menuDigitLoad + 10,
+    menuSpriteCount = menuLoadTitle + menuLoadTitles
 };
 
 enum { menuResume, menuClose };
@@ -43,11 +48,13 @@ typedef struct {
 
 typedef struct {
     int hour, minute, battery, wifi, plane, played; // wifi 0..4, played в минутах.
+    // Загрузка: номер названия или -1, если ничего не качается. Процент и минуты: -1, если неизвестны.
+    int load, percent, left;
 } MenuStatus;
 
 typedef struct {
     const MenuSprite *sprite;
-    int x, y;
+    int x, y, stretch; // stretch: на сколько точек раздвинуть середину.
 } MenuPlace;
 
 typedef struct {
@@ -79,6 +86,7 @@ static inline void menuPut(MenuPlaces *p, const MenuArt *art, int id, int x) {
     item->sprite = s;
     item->x = x;
     item->y = s->y;
+    item->stretch = 0;
 }
 
 static inline int menuNumber(MenuPlaces *p, const MenuArt *art, int digits, int value, int width, int x) {
@@ -95,29 +103,29 @@ static inline int menuNumber(MenuPlaces *p, const MenuArt *art, int digits, int 
     return x;
 }
 
-static inline int menuPlayed(MenuPlaces *p, const MenuArt *art, int played, int x) {
-    const MenuSprite *s = art->sprites;
-    if (p)
-        menuPut(p, art, menuPlayPrefix, x);
-    x += s[menuPlayPrefix].advance;
-    if (!played) {
+// Промежуток времени: «меньше минуты», «5 мин», «1 ч 5 мин».
+static inline int menuDuration(MenuPlaces *p, const MenuArt *art, int digits, int less, int minutes,
+                               int x) {
+    const int parts[][2] = {{minutes / 60, less + 1}, {minutes % 60, less + 2}};
+    if (!minutes) {
         if (p)
-            menuPut(p, art, menuPlayLess, x);
-        return x + s[menuPlayLess].advance;
+            menuPut(p, art, less, x);
+        return x + art->sprites[less].advance;
     }
-    if (played >= 60) {
-        x = menuNumber(p, art, menuDigitPlay, played / 60, 1, x);
+    for (int i = 0; i < 2; i++) {
+        if (!parts[i][0])
+            continue;
+        x = menuNumber(p, art, digits, parts[i][0], 1, x);
         if (p)
-            menuPut(p, art, menuPlayHours, x);
-        x += s[menuPlayHours].advance;
-    }
-    if (played % 60 || played < 60) {
-        x = menuNumber(p, art, menuDigitPlay, played % 60, 1, x);
-        if (p)
-            menuPut(p, art, menuPlayMinutes, x);
-        x += s[menuPlayMinutes].advance;
+            menuPut(p, art, parts[i][1], x);
+        x += art->sprites[parts[i][1]].advance;
     }
     return x;
+}
+
+static inline int menuWord(MenuPlaces *p, const MenuArt *art, int id, int x) {
+    menuPut(p, art, id, x);
+    return x + art->sprites[id].advance;
 }
 
 static inline int menuClamp(int value, int low, int high) {
@@ -126,13 +134,38 @@ static inline int menuClamp(int value, int low, int high) {
 
 // Раскладывает все, кроме пунктов.
 static inline void menuLayout(MenuPlaces *p, const MenuArt *art, const MenuStatus *status) {
-    static const int plain[] = {menuCover, menuTitle, menuHints, menuDownload, menuBattery};
+    static const int plain[] = {menuCover, menuTitle, menuHints, menuBattery};
     const MenuSprite *s = art->sprites;
     p->count = 0;
     for (unsigned i = 0; i < sizeof plain / sizeof *plain; i++)
         menuPut(p, art, plain[i], s[plain[i]].x);
     const int played = menuClamp(status->played, 0, 999 * 60);
-    menuPlayed(p, art, played, (menuWidth - menuPlayed(0, art, played, 0)) / 2);
+    const int playedWidth = s[menuPlayPrefix].advance +
+                            menuDuration(0, art, menuDigitPlay, menuPlayLess, played, 0);
+    menuDuration(p, art, menuDigitPlay, menuPlayLess, played,
+                 menuWord(p, art, menuPlayPrefix, (menuWidth - playedWidth) / 2));
+    if (status->load >= 0 && s[menuLoadPill].w) {
+        const MenuSprite *pill = &s[menuLoadPill];
+        const int place = p->count;
+        menuPut(p, art, menuLoadPill, pill->x);
+        int at = pill->x + pill->advance, parts = 0;
+        if (status->load < menuLoadTitles && s[menuLoadTitle + status->load].w)
+            at = menuWord(p, art, menuLoadTitle + status->load, at), parts++;
+        if (status->percent >= 0) {
+            if (parts++)
+                at = menuWord(p, art, menuLoadGap, at);
+            at = menuNumber(p, art, menuDigitLoad, menuClamp(status->percent, 0, 100), 1, at);
+            at = menuWord(p, art, menuLoadPercent, at);
+        }
+        if (status->left >= 0) {
+            if (parts)
+                at = menuWord(p, art, menuLoadGap, at);
+            at = menuDuration(p, art, menuDigitLoad, menuLoadLess,
+                              menuClamp(status->left, 0, 99 * 60), at);
+        }
+        if (place < p->count)
+            p->items[place].stretch = menuClamp(at + 14 - pill->x - pill->w, 0, menuWidth);
+    }
     // Заряд по центру значка шириной 44.
     if (status->battery < 0) {
         menuPut(p, art, menuNoBattery, s[menuNoBattery].x);
@@ -200,12 +233,15 @@ static inline void menuBlendRow(const MenuArt *art, const MenuPlaces *p, int w, 
         if (v <= -256 || v >= s->h * 256)
             continue;
         const uint8_t *data = (const uint8_t *)art + s->offset;
-        int from = (place->x - 1) * w / menuWidth - 1, to = (place->x + s->w + 1) * w / menuWidth + 2;
+        int from = (place->x - 1) * w / menuWidth - 1, to = (place->x + s->w + place->stretch + 1) * w / menuWidth + 2;
         from = from < x0 ? x0 : from;
         to = to > x0 + count ? x0 + count : to;
         const int sy = v >> 8, fy = v & 255;
         for (int x = from; x < to; x++) {
-            const int u = (2 * x + 1) * menuWidth * 128 / w - 128 - place->x * 256;
+            int u = (2 * x + 1) * menuWidth * 128 / w - 128 - place->x * 256;
+            const int middle = s->w * 128;
+            if (place->stretch && u > middle)
+                u = u - place->stretch * 256 > middle ? u - place->stretch * 256 : middle;
             if (u <= -256 || u >= s->w * 256)
                 continue;
             const int sx = u >> 8, fx = u & 255;

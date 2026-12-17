@@ -70,6 +70,8 @@ static std::string tr(const std::string &value) {
         {"10 minutes", "10 минут"},
         {"Never", "Никогда"},
         {"Restart Horizon", "Перезапустить Horizon"},
+        {"Exit to LiveArea", "Выйти в LiveArea"},
+        {"Closing Horizon...", "Закрываю Horizon..."},
         {"About Horizon", "О Horizon"},
         {"Horizon version", "Версия Horizon"},
         {"Open", "Открыть"},

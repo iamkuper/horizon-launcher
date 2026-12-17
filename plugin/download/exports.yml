@@ -6,3 +6,8 @@ HorizonDownload:
   main:
     start: module_start
     stop: module_stop
+  libraries:
+    HorizonDownload:
+      syscall: false
+      functions:
+        - horizonDownloadStatus

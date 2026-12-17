@@ -27,6 +27,16 @@ auto resumeDownloadsFromSystemUi = [&]() {
 #endif
 };
 
+// Передает незавершенные загрузки плагину и возвращает их названия.
+auto handOverDownloads = [&]() {
+    return updates.handOver(
+        [&](const UpdateJob &job) {
+            auto it = std::find_if(apps.begin(), apps.end(),
+                                   [&](const App &app) { return app.id == job.id; });
+            return it == apps.end() ? job.title : displayAppTitle(*it);
+        },
+        settings.autoDownloadUpdates == autoOnCharge);
+};
 #ifdef __vita__
 // Освобождает частоты и сеть и просит систему открыть приложение.
 auto requestAppLaunch = [&](const std::string &id) {
@@ -147,6 +157,8 @@ auto launchApp = [&](int index) {
     const bool countsAsGame = appCategory(a) != 5 && a.id != storeId;
     if (countsAsGame)
         savePlaySession(playSessionPath, a.id);
+    // Во время игры очередь докачивает плагин Horizon Download.
+    const std::vector<std::string> handedOver = handOverDownloads();
     // Метка для плагина Horizon Return: после этой игры он снова откроет Horizon.
     const char *returnMark = "ux0:data/Horizon/return.txt";
     sceIoMkdir("ux0:data/Horizon", 0777);
@@ -159,7 +171,7 @@ auto launchApp = [&](int index) {
     std::remove(menuArtPath);
     if (a.id != "PSPEMUCFW") {
         const std::vector<uint8_t> art =
-            GameMenu::build(a.id, displayAppTitle(a), decodeCoverSurface(a), {});
+            GameMenu::build(a.id, displayAppTitle(a), decodeCoverSurface(a), handedOver);
         if (FILE *f = art.empty() ? nullptr : std::fopen(menuArtPath, "wb")) {
             const bool written = std::fwrite(art.data(), 1, art.size(), f) == art.size();
             if (std::fclose(f) != 0 || !written)
@@ -170,6 +182,7 @@ auto launchApp = [&](int index) {
     int result = requestAppLaunch(a.id);
     if (result < 0) {
         std::remove(returnMark);
+        UpdateService::takeBack();
         updates.resumeAfterLaunchFailure();
         std::remove(resumePath);
         if (countsAsGame)
@@ -258,7 +271,8 @@ bool uninstallConfirm = false;
 Uint32 renameStarted = 0;
 std::string configureId, renameDraft;
 std::shared_ptr<AppSizeJob> configureSize;
-bool fullResetConfirm = false, fullResetRequested = false, restartRequested = false;
+bool fullResetConfirm = false, fullResetRequested = false, restartRequested = false,
+     exitRequested = false;
 int settingsChoice = 0;
 int categoryChoice = 0, categoryItem = -1;
 
@@ -1170,7 +1184,7 @@ auto changeSetting = [&](int direction) {
     } else if (row == 21) {
         installSelfUpdate();
         lastInput = SDL_GetTicks();
-    } else if (row == 13) {
+    } else if (row == 13 || row == 28) {
         ftp.sample();
         if (ftp.uploading || webTransfer.receiving) {
             announce(webTransfer.receiving ? "Wait for background transfers" : "Wait for FTP transfer");
@@ -1184,6 +1198,14 @@ auto changeSetting = [&](int direction) {
         if (!updates.pauseForLaunch()) {
             updates.resumeAfterLaunchFailure();
             announce("Wait for update to finish");
+            return;
+        }
+        if (row == 28) {
+            // Обычное завершение: сообщение на экран, затем остановка потоков, сети и графики.
+            // Загрузки продолжит плагин, метки возврата нет, поэтому LiveArea останется открытой.
+            handOverDownloads();
+            exitRequested = true;
+            announce("Closing Horizon...");
             return;
         }
         // Новый процесс запускаем только после полного закрытия графики, сети и потоков,

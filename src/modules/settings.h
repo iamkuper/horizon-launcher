@@ -56,7 +56,7 @@ static const char *settingNames[] = {"Start category",
                                      "About Horizon",
                                      "Version"};
 static const int settingCounts[] = {6, 4, 2, 2, 2, 5, 6, 6, 2, 2, 2, 2};
-static constexpr int localSettingCount = 28;
+static constexpr int localSettingCount = 29;
 static const char *localSettingNames[] = {"System applications",
                                           "FTP idle timeout",
                                           "Frame rate",
@@ -69,7 +69,8 @@ static const char *localSettingNames[] = {"System applications",
                                           "Storage space",
                                           "Hidden applications",
                                           "All applications",
-                                          "Browser transfer"};
+                                          "Browser transfer",
+                                          "Exit to LiveArea"};
 struct SettingGroup {
     const char *name;
     const int *rows;
@@ -80,13 +81,13 @@ static const int settingsAppearanceRows[] = {11, 3, 2, 17};
 static const int settingsPowerRows[] = {5, 6, 7};
 static const int settingsNetworkRows[] = {22, 23, 27, 8, 16};
 static const int settingsStorageRows[] = {24, 26, 12};
-static const int settingsSystemRows[] = {21, 13, 14, 20};
+static const int settingsSystemRows[] = {21, 13, 28, 14, 20};
 static const SettingGroup settingsGroups[] = {{"Library", settingsLibraryRows, 5},
                                               {"Screen & Interface", settingsAppearanceRows, 4},
                                               {"Power & Brightness", settingsPowerRows, 3},
                                               {"Network", settingsNetworkRows, 5},
                                               {"Storage", settingsStorageRows, 3},
-                                              {"System", settingsSystemRows, 4}};
+                                              {"System", settingsSystemRows, 5}};
 static constexpr int settingsGroupCount = sizeof(settingsGroups) / sizeof(settingsGroups[0]);
 
 // Читает настройки и применяет значения по умолчанию для отсутствующих полей.

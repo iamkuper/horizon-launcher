@@ -505,7 +505,8 @@ struct UpdateService {
         const std::string base = job.storeInstall || job.packageInstall
                                      ? root() + "/" + job.id
                                      : updateBase(job.id, job.version);
-        for (const char *suffix : {".part", ".vpk", ".data.part", ".data.zip"})
+        for (const char *suffix : {".part", ".part.done", ".vpk", ".data.part", ".data.part.done",
+                                   ".data.zip"})
             std::remove((base + suffix).c_str());
     }
     static std::string declinedPath() {
@@ -694,8 +695,113 @@ struct UpdateService {
             SDL_CondBroadcast(self->cond);
         SDL_UnlockMutex(self->mutex);
     }
-    // Загружает пакет с поддержкой паузы и продолжения частичной загрузки.
+    // Пока идет игра, очередь докачивает плагин Horizon Download. Список заданий пишет Horizon,
+    // lock существует, пока плагин работает с файлами.
+    static std::string handoffPath(const char *extension) {
+#ifdef __vita__
+        return std::string("ux0:data/Horizon/download.") + extension;
+#else
+        return std::string("build/download.") + extension;
+#endif
+    }
+    // Отзывает список: после этого плагин не начнет новую загрузку.
+    static void takeBack() {
+        std::remove(handoffPath("list").c_str());
+    }
+    static inline Uint32 releaseWaitMs = 20000;
+    // Ждет, пока плагин закроет файл. Метка могла остаться и от внезапного выключения.
+    static void waitForRelease(UpdateService *self) {
+        const std::string lock = handoffPath("lock");
+        const Uint32 from = SDL_GetTicks();
+        while (fileSize(lock)) {
+            if (self->pauseRequested || self->manualPauseRequested)
+                return;
+            if (SDL_GetTicks() - from >= releaseWaitMs) {
+                startupMark("update.handoff.stale_lock");
+                std::remove(lock.c_str());
+                return;
+            }
+            SDL_Delay(100);
+        }
+    }
+    // Плагин докачал файл целиком: рядом лежит метка с размером и адресом.
+    static bool finishedPart(const std::string &path, const std::string &url) {
+        std::ifstream f(path + ".done");
+        uint64_t size = 0;
+        std::string from;
+        return f >> size >> from && size && from == url && size == fileSize(path);
+    }
+    // Передает незавершенные загрузки плагину. Вызывается после pauseForLaunch.
+    // Возвращает названия для меню поверх игры, их номера записаны в списке.
+    template <class Title>
+    std::vector<std::string> handOver(Title title, bool automaticOnlyCharging) {
+        std::vector<std::string> titles;
+        takeBack();
+        if (!mutex)
+            return titles;
+        std::string content;
+        SDL_LockMutex(mutex);
+        std::vector<UpdateJob> jobs;
+        for (const auto *from : {&queue, &restored})
+            for (const auto &job : *from)
+                if (job.localPath.empty() && !containsJob(jobs, job.id))
+                    jobs.push_back(job);
+        for (const auto &job : jobs) {
+            const std::string base = job.storeInstall || job.packageInstall
+                                         ? root() + "/" + job.id
+                                         : updateBase(job.id, job.version);
+            bool added = false;
+            auto add = [&](const std::string &part, const std::string &url) {
+                if (url.rfind("https://", 0) != 0 || url.find_first_of("\t\n ") != std::string::npos ||
+                    finishedPart(part, url))
+                    return;
+                content += part + '\t' + url + '\t' + std::to_string(titles.size()) + '\t' +
+                           (job.automatic && automaticOnlyCharging ? "1" : "0") + '\n';
+                added = true;
+            };
+            if (!job.storeInstall) {
+                if (!fileSize(base + ".vpk"))
+                    add(base + ".part", job.url);
+            } else {
+                if (job.stage == 0)
+                    add(base + ".part", job.url);
+                if (!job.gameUrl.empty() && !(job.stage == 2 && fileSize(base + ".data.zip")))
+                    add(base + ".data.part", job.gameUrl);
+            }
+            if (added)
+                titles.push_back(title(job));
+        }
+        SDL_UnlockMutex(mutex);
+        if (content.empty())
+            return titles;
+        makeDirectories(root());
+        const std::string path = handoffPath("list"), temporary = path + ".tmp";
+        std::ofstream f(temporary, std::ios::trunc);
+        f << "HDL1\n" << content;
+        f.close();
+        if (!f || std::rename(temporary.c_str(), path.c_str()) != 0) {
+            std::remove(temporary.c_str());
+            titles.clear();
+        }
+        startupMark("update.handoff", std::to_string(titles.size()).c_str());
+        return titles;
+    }
     static int download(const UpdateJob &job, const std::string &path, UpdateService *self) {
+        waitForRelease(self);
+        const bool finished = finishedPart(path, job.url);
+        // Пауза или запуск игры могли прийти раньше: тогда метка еще понадобится.
+        if (finished && !self->pauseRequested && !self->manualPauseRequested) {
+            std::remove((path + ".done").c_str());
+            self->attemptProgress = true;
+            startupMark("update.handoff.finished", job.id.c_str());
+            return 1;
+        }
+        if (!finished)
+            std::remove((path + ".done").c_str());
+        return downloadFile(job, path, self);
+    }
+    // Загружает пакет с поддержкой паузы и продолжения частичной загрузки.
+    static int downloadFile(const UpdateJob &job, const std::string &path, UpdateService *self) {
         PerformanceScope perfScope("update.download");
 #ifdef __vita__
         if (job.url.rfind("https://", 0) != 0)
@@ -706,6 +812,7 @@ struct UpdateService {
             const UpdateJob *job;
             uint64_t offset, received, total;
             bool writeFailed;
+            uint64_t serverSize = 0; // Из Content-Range.
             DownloadProgressThrottle throttle;
             Uint32 lastCheckpoint = 0;
             bool checkpointWritten = false;
@@ -740,6 +847,18 @@ struct UpdateService {
             c->checkpoint();
             c->publish(c->received);
             return n;
+        };
+        auto headerData = [](char *data, size_t size, size_t count, void *opaque) -> size_t {
+            auto *c = (DownloadCtx *)opaque;
+            const std::string line(data, size * count);
+            static const char name[] = "content-range:";
+            size_t i = 0;
+            while (name[i] && i < line.size() && std::tolower((unsigned char)line[i]) == name[i])
+                ++i;
+            const size_t slash = line.find('/');
+            if (!name[i] && slash != std::string::npos)
+                c->serverSize = std::strtoull(line.c_str() + slash + 1, nullptr, 10);
+            return size * count;
         };
         auto progressData = [](void *opaque, curl_off_t dltotal, curl_off_t dlnow, curl_off_t,
                                curl_off_t) -> int {
@@ -803,6 +922,8 @@ struct UpdateService {
             curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
             CURLcode writeFnResult = curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, +writeData);
             CURLcode writeDataResult = curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
+            curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, +headerData);
+            curl_easy_setopt(curl, CURLOPT_HEADERDATA, &ctx);
             curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
             CURLcode progressFnResult =
                 curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, +progressData);
@@ -848,6 +969,15 @@ struct UpdateService {
             }
             if (ctx.received >= offset + progressBytes)
                 self->attemptProgress = true;
+            // Файл уже скачан целиком: докачивать нечего.
+            if (!ctx.writeFailed && offset > 0 && httpCode == 416 && ctx.serverSize == offset) {
+                SDL_LockMutex(self->mutex);
+                self->downloadActive = false;
+                const bool cancelRequested = self->cancelId == job.id;
+                SDL_CondBroadcast(self->cond);
+                SDL_UnlockMutex(self->mutex);
+                return cancelRequested ? -1 : 1;
+            }
             // Сервер не принял докачку. Начинаем файл заново, иначе попытки не закончатся.
             if (!ctx.writeFailed && offset > 0 && (result == CURLE_RANGE_ERROR || httpCode == 416))
                 continue;
@@ -1275,6 +1405,7 @@ struct UpdateService {
         return files;
     }
     bool start() {
+        takeBack();
         mutex = SDL_CreateMutex();
         cond = SDL_CreateCond();
         if (!mutex || !cond)

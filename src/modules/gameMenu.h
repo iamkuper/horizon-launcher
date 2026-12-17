@@ -77,13 +77,6 @@ struct GameMenu {
         }
     };
 
-    // Загрузка, которая идет прямо сейчас. С пустым названием не рисуется.
-    struct Download {
-        std::string title;
-        uint64_t received = 0, total = 0;
-        double bytesPerSecond = 0;
-    };
-
     static std::string duration(uint64_t seconds) {
         const uint64_t minutes = seconds / 60, hours = minutes / 60;
         if (!minutes)
@@ -131,7 +124,8 @@ struct GameMenu {
 
     // Собирает файл картинок. Пустой результат значит, что меню для игры не будет.
     static std::vector<uint8_t> build(const std::string &id, const std::string &title,
-                                      SDL_Surface *cover, const Download &download) {
+                                      SDL_Surface *cover,
+                                      const std::vector<std::string> &downloads) {
         if (font().empty() || id.size() != 9) {
             SDL_FreeSurface(cover);
             return {};
@@ -185,22 +179,23 @@ struct GameMenu {
             hint(c.x + 25 + first + 28, 4, back);
             b.add(menuHints, c);
         }
-        if (!download.title.empty()) {
-            // Одна строка в теге: значок, название, процент и оставшееся время.
-            std::string line = fitTextToWidth(download.title, 13, 200);
-            if (download.total)
-                line += " · " +
-                        std::to_string(std::min<uint64_t>(
-                            100, download.received * 100 / download.total)) + "%";
-            if (download.total > download.received && download.bytesPerSecond >= 1)
-                line += " · " + duration((uint64_t)((download.total - download.received) /
-                                                    download.bytesPerSecond));
-            const int icon = 14, lead = 12 + icon + 6, h = 28;
-            Canvas c(50, 26, lead + measure(line, 13) + 14, h);
+        if (!downloads.empty()) {
+            // Тег загрузки плагин собирает сам: процент и время меняются во время игры.
+            const int icon = 14, lead = 12 + icon + 6, h = 28, size = 13;
+            Canvas c(50, 26, 2 * (lead + 2), h);
             c.pill(c.x, c.y, c.w, h, 46);
             c.image({864, 1040, 18, 18}, {c.x + 12, c.y + (h - icon) / 2, icon, icon}, 230 / 255.f);
-            c.text(c.x + lead, c.y + h / 2 - (int)std::round(32.f * 13 / 58.f), line, 13, 230);
-            b.add(menuDownload, c);
+            b.add(menuLoadPill, c, lead);
+            const int y = c.y + h / 2 - (int)std::round(32.f * size / 58.f);
+            b.word(menuLoadGap, y, " · ", size, 230);
+            b.word(menuLoadPercent, y, "%", size, 230);
+            b.word(menuLoadLess, y, duration(0), size, 230);
+            b.word(menuLoadHours, y, russianUi ? " ч " : " h ", size, 230);
+            b.word(menuLoadMinutes, y, russianUi ? " мин" : " min", size, 230);
+            for (int i = 0; i < 10; ++i)
+                b.word(menuDigitLoad + i, y, std::string(1, (char)('0' + i)), size, 230);
+            for (int i = 0; i < std::min((int)downloads.size(), (int)menuLoadTitles); ++i)
+                b.word(menuLoadTitle + i, y, fitTextToWidth(downloads[i], size, 200), size, 230);
         }
         b.word(menuPlayPrefix, 280, russianUi ? "Время в игре: " : "Playing for ", 15, 190);
         b.word(menuPlayLess, 280, duration(0), 15, 190);

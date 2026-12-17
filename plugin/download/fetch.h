@@ -157,6 +157,14 @@ static int fetchOnce(Fetch *f, const FetchIo *io, long long offset) {
         memcpy(f->url, next, strlen(next) + 1);
         return 1;
     }
+    if (f->status == 416 && offset > 0) {
+        // Файл мог быть скачан целиком еще в прошлый раз.
+        const char *range = fetchHeader(f, end, "content-range");
+        if (range && !strncmp(range, "bytes */", 8) && fetchNumber(range + 8) == offset) {
+            f->total = offset;
+            return fetchDone;
+        }
+    }
     if (f->status != 200 && f->status != 206)
         return fetchBadStatus;
     const long long length = fetchNumber(fetchHeader(f, end, "content-length"));

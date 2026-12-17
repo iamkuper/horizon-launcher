@@ -10,8 +10,8 @@ static MenuArt *make(uint32_t *size) {
     uint32_t at = sizeof *art;
     for (int i = 0; i < menuSpriteCount; i++) {
         MenuSprite *s = &art->sprites[i];
-        s->x = 100 + i * 7;
-        s->y = 20 + i * 9;
+        s->x = 100 + i * 7 % 800;
+        s->y = 20 + i * 9 % 480;
         s->w = s->h = 20;
         s->advance = 12;
         s->colored = i == menuCover;
@@ -44,7 +44,8 @@ int main(void) {
         if (menuArtValid(copy, size)) {
             const int w = sizes[round % 6][0], h = sizes[round % 6][1];
             const MenuStatus status = {rand() % 40 - 5, rand() % 90 - 9, rand() % 130 - 9,
-                                       rand() % 8 - 2,  rand() % 2,      rand() % 90000 - 50};
+                                       rand() % 8 - 2,  rand() % 2,      rand() % 90000 - 50,
+                                       rand() % 20 - 3, rand() % 130 - 9, rand() % 9000 - 9};
             MenuPlaces places, panel;
             menuLayout(&places, copy, &status);
             menuPanel(&panel, copy, round % 2);

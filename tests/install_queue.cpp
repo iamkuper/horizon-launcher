@@ -644,6 +644,62 @@ static void testNewReleases() {
     CHECK(storeNewSince({}).empty());
 }
 
+// Очередь уходит плагину на время игры, а докачанные им файлы сразу устанавливаются.
+static void testHandover() {
+    reset();
+    const std::string list = UpdateService::handoffPath("list"),
+                      lock = UpdateService::handoffPath("lock");
+    auto title = [](const UpdateJob &job) { return "T " + job.title; };
+    App slow = app("SLOW00001", "1.1"), next = app("GAME00002", "1.1");
+    const std::string part = UpdateService::updateBase(slow.id, "1.1") + ".part";
+    {
+        UpdateService s;
+        CHECK(s.start() && s.handOver(title, false).empty() && !std::filesystem::exists(list));
+        CHECK(s.enqueue(slow) && s.enqueue(next));
+        CHECK(waitFor([&] { return s.downloadActive; }));
+        CHECK(s.pauseForLaunch());
+        const auto titles = s.handOver(title, true);
+        CHECK(titles.size() == 2 && titles[0] == "T " + slow.title);
+        CHECK(slurp(list) == "HDL1\n" + part + "\t" + slow.latestVpkUrl + "\t0\t0\n" +
+                                 UpdateService::updateBase(next.id, "1.1") + ".part\t" +
+                                 next.latestVpkUrl + "\t1\t0\n");
+        s.close();
+    }
+    // Плагин докачал первый файл и еще не отпустил его.
+    copyFile("good.zip", part);
+    std::ofstream(part + ".done")
+        << std::filesystem::file_size(part) << '\n' << slow.latestVpkUrl << '\n';
+    std::ofstream(lock) << "1";
+    const int before = downloads, installed = installs;
+    {
+        UpdateService s;
+        CHECK(s.start() && !std::filesystem::exists(list));
+        s.restorePausedDownload();
+        SDL_Delay(300);
+        CHECK(downloads == before && installs == installed);
+        std::filesystem::remove(lock);
+        CHECK(waitFor([&] { return !s.busy(); }));
+        // Первый не скачивался заново, второй скачан обычным путем.
+        CHECK(downloads == before + 1 && installs == installed + 2);
+        CHECK(!std::filesystem::exists(part + ".done"));
+        s.close();
+    }
+    // Метка от другого адреса или размера не считается.
+    { std::ofstream("build/x.part") << "12345"; }
+    { std::ofstream("build/x.part.done") << "5\nhttps://a/1\n"; }
+    CHECK(UpdateService::finishedPart("build/x.part", "https://a/1"));
+    CHECK(!UpdateService::finishedPart("build/x.part", "https://a/2"));
+    { std::ofstream("build/x.part") << "1234"; }
+    CHECK(!UpdateService::finishedPart("build/x.part", "https://a/1"));
+    // Забытая метка занятости не останавливает загрузку навсегда.
+    UpdateService::releaseWaitMs = 300;
+    { std::ofstream(lock) << "1"; }
+    UpdateService s;
+    CHECK(s.start() && s.enqueue(next) && waitFor([&] { return !s.busy(); }));
+    CHECK(!std::filesystem::exists(lock));
+    s.close();
+}
+
 int main() {
     UpdateService::testDownload = fakeDownload;
     UpdateService::testInstall = fakeInstall;
@@ -667,6 +723,7 @@ int main() {
     testNewReleases();
     testSelfUpdate();
     testChargingOnly();
+    testHandover();
     std::printf("%s\n", failures ? "install queue: FAIL" : "install queue: PASS");
     return failures ? 1 : 0;
 }

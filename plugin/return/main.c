@@ -21,6 +21,7 @@
 #include "../cover/cover.h"
 #include "../cover/menu.h"
 #include "logic.h"
+#include "../download/status.h"
 
 #define FOLDER "ux0:data/Horizon"
 #define MARK FOLDER "/return.txt"           // Title ID игры, пишет Horizon.
@@ -123,6 +124,7 @@ static struct {
     unsigned startedAt, statusAt;
     int (*lock)(SceShellUtilLockType), (*unlock)(SceShellUtilLockType);
     int (*netState)(int *), (*netInfo)(int, SceNetCtlInfo *);
+    void (*download)(DownloadStatus *);
 } menu;
 
 static void menuUnlock(void) {
@@ -157,6 +159,16 @@ static void menuSendStatus(unsigned now) {
             info.rssi_percentage <= 100)
             status.wifi = info.rssi_percentage ? (info.rssi_percentage + 24) / 25 : 1;
     }
+    // Плагин загрузки необязателен и мог запуститься позже этого.
+    DownloadStatus download = {-1, -1, -1};
+    if (!menu.download)
+        taiGetModuleExportFunc("HorizonDownload", TAI_ANY_LIBRARY, DOWNLOAD_STATUS_NID,
+                               (uintptr_t *)&menu.download);
+    if (menu.download)
+        menu.download(&download);
+    status.load = download.load;
+    status.percent = download.percent;
+    status.left = download.left;
     horizonMenuStatus(&status);
     menu.statusAt = now;
 }
@@ -202,7 +214,7 @@ static void menuPrepare(void) {
 }
 
 static void menuStep(unsigned now, int app) {
-    if (now - menu.statusAt >= 3000)
+    if (now - menu.statusAt >= 2000)
         menuSendStatus(now);
     const int before = menu.flags;
     menu.flags = horizonMenuPoll(menu.locked);
@@ -335,7 +347,7 @@ int module_start(SceSize size, const void *data) {
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     sceIoMkdir(FOLDER, 0777);
-    writeFile(LOG, "Horizon Return 4\n", SCE_O_TRUNC);
+    writeFile(LOG, "Horizon Return 5\n", SCE_O_TRUNC);
     writeFile(STARTING, "1", SCE_O_TRUNC);
     // Без защитного файла не работаем.
     if (!exists(STARTING))
