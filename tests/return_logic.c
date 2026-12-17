@@ -22,12 +22,21 @@ static void play(void) {
     assert(step(0, 1, 0, 0) == returnNothing && r.state == returnPlaying);
 }
 
+// Игра закрылась: запрос приходит после паузы и не раньше.
+static int closeGame(void) {
+    const unsigned from = now;
+    for (int i = 0; i < 40; i++)
+        if (step(0, 0, 0, 0) == returnOpen)
+            return now - from >= returnDelay;
+    return 0;
+}
+
 int main(void) {
     for (int pass = 0; pass < 2; pass++) {
         now = pass ? 0xFFFFFF00u : 0; // Второй проход идет через переполнение счетчика.
         // Обычный возврат без паузы.
         play();
-        assert(step(0, 0, 0, 0) == returnOpen);
+        assert(closeGame());
         // Отказ системы: повторы с перерывом, затем остановка.
         int opens = 1;
         for (int i = 0; i < 200; i++)
@@ -41,22 +50,22 @@ int main(void) {
         assert(step(0, 0, 1, 0) == returnNothing && r.state == returnIdle);
         // Игра появилась снова между попытками: продолжаем следить.
         play();
-        assert(step(0, 0, 0, 0) == returnOpen);
+        assert(closeGame());
         assert(step(0, 1, 0, 0) == returnNothing && r.state == returnPlaying);
-        assert(step(0, 0, 0, 0) == returnOpen);
+        assert(closeGame());
         // Игра перезапустила себя, хотя запрос на Horizon уже принят: следим дальше.
         play();
-        assert(step(0, 0, 0, 0) == returnOpen);
+        assert(closeGame());
         returnAccepted(&r, now);
         for (int i = 0; i < 10; i++)
             assert(step(0, 0, 0, 0) == returnNothing && r.state == returnOpened);
         assert(step(0, 1, 0, 0) == returnNothing && r.state == returnPlaying);
-        assert(step(0, 0, 0, 0) == returnOpen);
+        assert(closeGame());
         returnAccepted(&r, now);
         assert(step(1, 0, 0, 0) == returnNothing && r.state == returnIdle && r.horizonSeen);
         // Запрос принят, но Horizon не появился.
         play();
-        step(0, 0, 0, 0);
+        closeGame();
         returnAccepted(&r, now);
         int again = 0;
         for (int i = 0; i < 400; i++)
@@ -67,7 +76,7 @@ int main(void) {
         assert(again == returnAsks - 1 && r.state == returnIdle);
         // Повторный запрос помог, дальше не просим.
         play();
-        step(0, 0, 0, 0);
+        closeGame();
         returnAccepted(&r, now);
         while (step(0, 0, 0, 0) != returnOpen)
             assert(r.state == returnOpened);
@@ -75,7 +84,7 @@ int main(void) {
         assert(step(1, 0, 0, 0) == returnNothing && r.state == returnIdle);
         // Кнопка отмены останавливает повторы.
         play();
-        step(0, 0, 0, 0);
+        closeGame();
         returnAccepted(&r, now);
         assert(step(0, 0, 0, 1) == returnNothing && r.state == returnIdle);
         // Horizon открылся сам.

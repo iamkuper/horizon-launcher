@@ -31,7 +31,7 @@
 #define LOG FOLDER "/return.log"
 #define HORIZON "VLCH00001"
 
-enum { skipButton = SCE_CTRL_SELECT, skipWindow = 5000, stableAfter = 30000, coverLimit = 8000 };
+enum { skipButton = SCE_CTRL_SELECT, skipWindow = 5000, stableAfter = 30000, coverLimit = 10000 };
 
 static volatile int running = 1;
 static SceUID worker = -1;
@@ -347,7 +347,7 @@ int module_start(SceSize size, const void *data) {
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     sceIoMkdir(FOLDER, 0777);
-    writeFile(LOG, "Horizon Return 5\n", SCE_O_TRUNC);
+    writeFile(LOG, "Horizon Return 6\n", SCE_O_TRUNC);
     writeFile(STARTING, "1", SCE_O_TRUNC);
     // Без защитного файла не работаем.
     if (!exists(STARTING))

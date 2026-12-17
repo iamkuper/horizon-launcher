@@ -2,7 +2,9 @@
 #ifndef RETURN_LOGIC_H
 #define RETURN_LOGIC_H
 
-enum { returnDelay = 0, returnGameWait = 30000, returnRetry = 200, returnTries = 25, returnOpenWait = 30000,
+// Сразу после закрытия игры система принимает запрос, но может показать только страницу Horizon
+// без запуска. Паузу в 1,5 секунды закрывает черный экран.
+enum { returnDelay = 1500, returnGameWait = 30000, returnRetry = 200, returnTries = 25, returnOpenWait = 30000,
        returnAgain = 1500, returnAsks = 4 };
 
 typedef enum { returnIdle, returnWaitGame, returnPlaying, returnClosed, returnOpening, returnOpened } ReturnState;
