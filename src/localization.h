@@ -78,7 +78,6 @@ static std::string tr(const std::string &value) {
         {"Vita only", "Только на Vita"},
         {"Demo library", "Пример библиотеки"},
         {"Description unavailable", "Описание пока недоступно"},
-        {"Favorite", "Избранное"},
         {"NO APPLICATIONS FOUND", "ПРИЛОЖЕНИЯ НЕ НАЙДЕНЫ"},
         {"Update", "Обновить"},
         {"Updating", "Идёт обновление"},
@@ -121,9 +120,6 @@ static std::string tr(const std::string &value) {
         {"5 minutes", "5 минут"},
         {"10 minutes", "10 минут"},
         {"15 minutes", "15 минут"},
-        {"CANNOT SAVE FAVORITES", "НЕ УДАЛОСЬ СОХРАНИТЬ ИЗБРАННОЕ"},
-        {"ADDED TO FAVORITES", "ДОБАВЛЕНО В ИЗБРАННОЕ"},
-        {"REMOVED FROM FAVORITES", "УДАЛЕНО ИЗ ИЗБРАННОГО"},
         {"A launcher for PS Vita games and homebrew. Open Sans font. Catalogs: VitaDB, Wikidata and PSVitaAlive. FTP: libftpvita by xerpi.",
          "Лаунчер игр и приложений для PS Vita. Шрифт Open Sans. Каталоги: VitaDB, Wikidata и PSVitaAlive. FTP: libftpvita, автор xerpi."}};
     auto it = strings.find(value);

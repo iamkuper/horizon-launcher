@@ -12,7 +12,7 @@ struct UpdateJob {
     bool autoInstall = true, packageInstall = false;
     std::string gameUrl, gamePath;
     bool storeInstall = false;
-    int stage = 0;
+    int stage = 0;      // 0: VPK, 1: игровые данные, 2: приложение стоит, нужны только данные.
     int failures = 0;   // Временные сбои подряд.
     Uint32 retryAt = 0; // 0: задание можно начинать сразу.
 };
@@ -191,6 +191,8 @@ struct UpdateService {
     std::string savedQueue;
     std::map<std::string, std::string> installedVersions;
     std::set<std::string> failedUpdates;
+    // Установленные приложения без распакованных игровых данных, ключ: Title ID.
+    std::map<std::string, UpdateJob> incomplete;
 #ifndef __vita__
     // Подмена сети и установщика в тестах на компьютере.
     static inline int (*testDownload)(const UpdateJob &, const std::string &,
@@ -220,6 +222,63 @@ struct UpdateService {
 #else
         return "build/paused";
 #endif
+    }
+    static std::string incompleteDirectory() {
+#ifdef __vita__
+        return HORIZON_DATA_DIR "/incomplete";
+#else
+        return "build/incomplete";
+#endif
+    }
+    static std::string incompletePath(const std::string &packageId) {
+        return incompleteDirectory() + "/" + packageId + ".tsv";
+    }
+    // Отметку ставим до распаковки, чтобы она пережила и внезапное выключение.
+    void markIncomplete(UpdateJob job) {
+        job.stage = 2;
+        job.url = job.gameUrl;
+        SDL_LockMutex(mutex);
+        incomplete[job.packageId] = job;
+        SDL_UnlockMutex(mutex);
+        makeDirectories(incompleteDirectory());
+        if (!saveResumeState(job, incompletePath(job.packageId)))
+            startupMark("store.incomplete.save_failed", job.packageId.c_str());
+    }
+    void clearIncomplete(const std::string &packageId) {
+        SDL_LockMutex(mutex);
+        bool found = incomplete.erase(packageId) != 0;
+        SDL_UnlockMutex(mutex);
+        if (found)
+            for (const char *suffix : {"", ".bak", ".tmp"})
+                std::remove((incompletePath(packageId) + suffix).c_str());
+    }
+    bool isIncomplete(const std::string &packageId) {
+        if (!mutex)
+            return false;
+        SDL_LockMutex(mutex);
+        bool found = incomplete.count(packageId) != 0;
+        SDL_UnlockMutex(mutex);
+        return found;
+    }
+    // Повторяет распаковку игровых данных без переустановки приложения.
+    bool enqueueIncomplete(const std::string &packageId, UpdateJob &job) {
+        if (!thread)
+            return false;
+        SDL_LockMutex(mutex);
+        auto it = incomplete.find(packageId);
+        bool ok = it != incomplete.end();
+        if (ok) {
+            job = it->second;
+            ok = activeJob.id != job.id && !(active && progress.id == job.id) &&
+                 !containsJob(queue, job.id) && !containsJob(manuallyPaused, job.id);
+        }
+        if (ok) {
+            queue.push_back(job);
+            persistQueue();
+            SDL_CondSignal(cond);
+        }
+        SDL_UnlockMutex(mutex);
+        return ok;
     }
     static std::string pausedPath(const std::string &id) {
         return pausedDirectory() + "/" + id + ".tsv";
@@ -257,7 +316,7 @@ struct UpdateService {
             job.gamePath = c[7];
             job.storeInstall = c[8] == "1";
             job.packageInstall = job.storeInstall;
-            job.stage = c[9] == "1" ? 1 : 0;
+            job.stage = c[9] == "1" ? 1 : c[9] == "2" ? 2 : 0;
         }
         return true;
     }
@@ -541,7 +600,7 @@ struct UpdateService {
                 break;
             }
             curl_easy_setopt(curl, CURLOPT_URL, job.url.c_str());
-            curl_easy_setopt(curl, CURLOPT_USERAGENT, "HorizonDash/0.8.4");
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "HorizonDash/" HORIZON_VERSION);
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
             curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
             curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
@@ -723,6 +782,7 @@ struct UpdateService {
                     folder = base + ".extract";
         if (!job.gameUrl.empty() && !validGamePath(job.gamePath, job.packageId))
             return 0;
+        const bool appInstalled = job.stage == 2;
         if (job.stage == 0) {
             int result = download(job, part, self);
             if (result <= 0)
@@ -730,10 +790,12 @@ struct UpdateService {
             std::remove(vpk.c_str());
             if (std::rename(part.c_str(), vpk.c_str()) != 0)
                 return 0;
-        } else if (!fileSize(vpk))
+        } else if (!appInstalled && !fileSize(vpk))
             return 0;
-        if (!job.gameUrl.empty()) {
-            job.stage = 1;
+        // При повторе используем уже скачанный архив, если он сохранился.
+        if (!job.gameUrl.empty() && !(appInstalled && fileSize(data))) {
+            if (!appInstalled)
+                job.stage = 1;
             job.url = job.gameUrl;
             // Сохраняем переход к Game Data до первого сетевого блока.
             if (!saveResumeState(job))
@@ -749,21 +811,30 @@ struct UpdateService {
         // Не восстанавливаем скачивание как незавершенное во время установки.
         removeResumeState();
         self->setActiveJob({});
-        setProgress(self, {job.id, job.title, 0, 0, 2, true});
-        removeTree(folder);
-        bool ok = zipExtractAll(vpk, folder) && install(job, folder, self);
-        removeTree(folder);
-        if (!ok)
-            return 0;
-        if (!job.gameUrl.empty()) {
-            setProgress(self, {job.id, job.title, 0, 0, 5, true});
-            if (!extractGameFiles(data, job.gamePath))
+        if (!appInstalled) {
+            setProgress(self, {job.id, job.title, 0, 0, 2, true});
+            removeTree(folder);
+            bool ok = zipExtractAll(vpk, folder) && install(job, folder, self);
+            removeTree(folder);
+            if (!ok)
                 return 0;
+        }
+        std::remove(part.c_str());
+        if (!job.gameUrl.empty()) {
+            self->markIncomplete(job);
+            setProgress(self, {job.id, job.title, 0, 0, 5, true});
+            bool writeFailed = false;
+            if (!extractGameFiles(data, job.gamePath, &writeFailed)) {
+                // Поврежденный архив бесполезен: следующее нажатие скачает его заново.
+                if (!writeFailed)
+                    std::remove(data.c_str());
+                startupMark("store.game_data.incomplete", job.packageId.c_str());
+                // Приложение установлено. Вместо «Открыть» останется «Установить».
+                return 1;
+            }
             removeInstalledArchive(data);
         }
-        std::remove(dataPart.c_str());
-        std::remove(part.c_str());
-        removeResumeState();
+        self->clearIncomplete(job.packageId);
         return 1;
     }
     // Рабочий поток последовательно обрабатывает очередь и публикует результаты для интерфейса.
@@ -934,36 +1005,45 @@ struct UpdateService {
         }
         return 0;
     }
-    bool start() {
-        mutex = SDL_CreateMutex();
-        cond = SDL_CreateCond();
-        if (!mutex || !cond)
-            return false;
-        // Ручная пауза сохраняется между запусками, включая игровые данные.
-        auto restoreFile = [&](const std::string &path) {
-            UpdateJob job;
-            if (loadResumeState(job, path) && path == pausedPath(job.id))
-                manuallyPaused.push_back(std::move(job));
-        };
+    static std::vector<std::string> stateFiles(const std::string &directory) {
+        std::vector<std::string> files;
 #ifdef __vita__
-        SceUID dir = sceIoDopen(pausedDirectory().c_str());
+        SceUID dir = sceIoDopen(directory.c_str());
         if (dir >= 0) {
             SceIoDirent entry{};
             while (sceIoDread(dir, &entry) > 0) {
                 std::string name = entry.d_name;
                 if (name.size() > 4 && name.substr(name.size() - 4) == ".tsv")
-                    restoreFile(pausedDirectory() + "/" + name);
+                    files.push_back(directory + "/" + name);
                 std::memset(&entry, 0, sizeof entry);
             }
             sceIoDclose(dir);
         }
 #else
         std::error_code ec;
-        if (std::filesystem::exists(pausedDirectory(), ec))
-            for (const auto &entry : std::filesystem::directory_iterator(pausedDirectory(), ec))
+        if (std::filesystem::exists(directory, ec))
+            for (const auto &entry : std::filesystem::directory_iterator(directory, ec))
                 if (entry.path().extension() == ".tsv")
-                    restoreFile(entry.path().string());
+                    files.push_back(entry.path().string());
 #endif
+        return files;
+    }
+    bool start() {
+        mutex = SDL_CreateMutex();
+        cond = SDL_CreateCond();
+        if (!mutex || !cond)
+            return false;
+        // Ручная пауза сохраняется между запусками, включая игровые данные.
+        for (const auto &path : stateFiles(pausedDirectory())) {
+            UpdateJob job;
+            if (loadResumeState(job, path) && path == pausedPath(job.id))
+                manuallyPaused.push_back(std::move(job));
+        }
+        for (const auto &path : stateFiles(incompleteDirectory())) {
+            UpdateJob job;
+            if (loadResumeState(job, path) && path == incompletePath(job.packageId))
+                incomplete[job.packageId] = std::move(job);
+        }
         restored = loadPendingJobs();
         thread = SDL_CreateThread(run, "update-queue", this);
         return thread != nullptr;

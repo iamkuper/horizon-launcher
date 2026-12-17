@@ -209,7 +209,14 @@ static bool safeZipPath(const std::string &name) {
 }
 
 // Распаковывает архив потоком с проверкой CRC, чтобы не держать большие файлы в памяти Vita.
-static bool extractArchive(const std::string &archive, const std::string &destination) {
+// writeFailed отличает нехватку места от поврежденного архива.
+static bool extractArchive(const std::string &archive, const std::string &destination,
+                           bool *writeFailed = nullptr) {
+    auto failWrite = [&] {
+        if (writeFailed)
+            *writeFailed = true;
+        return false;
+    };
     std::ifstream f(archive, std::ios::binary);
     if (!f)
         return false;
@@ -282,7 +289,7 @@ static bool extractArchive(const std::string &archive, const std::string &destin
         std::string tmp = outPath + ".horizon-part";
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out)
-            return false;
+            return failWrite();
         f.clear();
         f.seekg((std::streamoff)start);
         uint8_t inBuf[16384], outBuf[16384];
@@ -349,14 +356,18 @@ static bool extractArchive(const std::string &archive, const std::string &destin
         if (method == 8 && status != Z_STREAM_END)
             ok = false;
         out.close();
-        ok = ok && (bool)out && written == raw && (uint32_t)crc == expectedCrc;
+        if (!out) {
+            std::remove(tmp.c_str());
+            return failWrite();
+        }
+        ok = ok && written == raw && (uint32_t)crc == expectedCrc;
         if (!ok) {
             std::remove(tmp.c_str());
             return false;
         }
         if (!replaceWithBackup(outPath, tmp)) {
             std::remove(tmp.c_str());
-            return false;
+            return failWrite();
         }
     }
     return true;
@@ -370,8 +381,9 @@ static bool zipExtractAll(const std::string &archive, const std::string &destina
 }
 
 // Распаковывает игровые данные в разрешенный каталог назначения.
-static bool extractGameFiles(const std::string &archive, const std::string &destination) {
-    return extractArchive(archive, destination);
+static bool extractGameFiles(const std::string &archive, const std::string &destination,
+                             bool *writeFailed = nullptr) {
+    return extractArchive(archive, destination, writeFailed);
 }
 
 // Убирает служебные приставки и лишние обозначения из отображаемого названия.

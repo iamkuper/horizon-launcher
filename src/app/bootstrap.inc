@@ -11,8 +11,7 @@ bool shot = false, listOnly = false, classifyOnly = false, listDetails = false,
      testIdle = false, testDim = false, testCharge = false, testWake = false, testLaunch = false,
      testHistory = false, testRate = false, transferPreview = false, testSettings = false,
      testLanguage = false;
-std::string shotPath, library, favoritesOverride, catalogOverride, homebrewCatalogOverride,
-    categoriesOverride, historyOverride, settingsOverride;
+std::string shotPath, library, categoriesOverride, historyOverride, settingsOverride;
 int maxFrames = 0;
 // Аргументы командной строки используются для локального тестирования, снимков и проверки библиотеки. На Vita обычный запуск не требует аргументов.
 for (int i = 1; i < argc; i++) {
@@ -24,12 +23,6 @@ for (int i = 1; i < argc; i++) {
         maxFrames = std::atoi(argv[++i]);
     else if (a == "--library" && i + 1 < argc)
         library = argv[++i];
-    else if (a == "--favorites" && i + 1 < argc)
-        favoritesOverride = argv[++i];
-    else if (a == "--catalog" && i + 1 < argc)
-        catalogOverride = argv[++i];
-    else if (a == "--homebrew-catalog" && i + 1 < argc)
-        homebrewCatalogOverride = argv[++i];
     else if (a == "--categories" && i + 1 < argc)
         categoriesOverride = argv[++i];
     else if (a == "--history" && i + 1 < argc)
@@ -173,10 +166,6 @@ if (testRepeat) {
 }
 if (listOnly || classifyOnly) {
     auto items = scan(library);
-    if (!catalogOverride.empty())
-        applyCatalog(items, catalogOverride);
-    if (!homebrewCatalogOverride.empty())
-        applyCatalog(items, homebrewCatalogOverride);
     customizeStore(items);
     auto overrides = readCategories(categoriesOverride);
     for (const auto &a : items) {
@@ -218,7 +207,6 @@ std::snprintf(curlGlobalDetail, sizeof(curlGlobalDetail), "rc=%d (%s)", (int)cur
               curl_easy_strerror(curlGlobalResult));
 startupLog.mark("curl.global_init", curlGlobalDetail);
 const char *fontPath = "app0:assets/font.png";
-const char *favPath = HORIZON_DATA_DIR "/favorites.txt";
 const char *categoriesPath = HORIZON_DATA_DIR "/categories.txt";
 const char *historyPath = HORIZON_DATA_DIR "/last_launches.txt";
 storeVersions.init(HORIZON_DATA_DIR "/store_versions.tsv");
@@ -229,8 +217,6 @@ const char *settingsPath = HORIZON_DATA_DIR "/settings.txt";
 const char *appsCachePath = HORIZON_DATA_DIR "/apps_cache.tsv";
 const char *metaCachePath = HORIZON_DATA_DIR "/meta_cache.tsv";
 const char *metaCheckPath = HORIZON_DATA_DIR "/meta_check_time.txt";
-const char *catalogPath = "app0:data/vita_catalog.tsv";
-const char *homebrewCatalogPath = "app0:data/homebrew_catalog.tsv";
 const char *psvitaAlivePath = "app0:data/psvitaalive_metadata.tsv";
 const char *storeCatalogPath = HORIZON_DATA_DIR "/store_catalog.tsv";
 const char *storeAssetDir = HORIZON_DATA_DIR "/store_icons/";
@@ -239,7 +225,6 @@ sceIoMkdir(HORIZON_DATA_DIR "/covers", 0777);
 SDL_SetHint("SDL_HINT_VITA_TOUCH_MOUSE_DEVICE", "0");
 #else
 const char *fontPath = "assets/font.png";
-const char *favPath = "favorites.txt";
 const char *categoriesPath = "categories.txt";
 const char *historyPath = "last_launches.txt";
 storeVersions.init("store_versions.tsv");
@@ -250,26 +235,18 @@ const char *settingsPath = "settings.txt";
 const char *appsCachePath = "apps_cache.tsv";
 const char *metaCachePath = "meta_cache.tsv";
 const char *metaCheckPath = "meta_check_time.txt";
-const char *catalogPath = "data/vita_catalog.tsv";
-const char *homebrewCatalogPath = "data/homebrew_catalog.tsv";
 const char *psvitaAlivePath = "data/psvitaalive_metadata.tsv";
 const char *storeCatalogPath = "data/store_catalog_cache.tsv";
 const char *storeAssetDir = "data/store_icons/";
 mkdir("assets/covers", 0755);
 mkdir("data/store_icons", 0755);
 #endif
-if (!favoritesOverride.empty())
-    favPath = favoritesOverride.c_str();
 if (!categoriesOverride.empty())
     categoriesPath = categoriesOverride.c_str();
 if (!historyOverride.empty())
     historyPath = historyOverride.c_str();
 if (!settingsOverride.empty())
     settingsPath = settingsOverride.c_str();
-if (!catalogOverride.empty())
-    catalogPath = catalogOverride.c_str();
-if (!homebrewCatalogOverride.empty())
-    homebrewCatalogPath = homebrewCatalogOverride.c_str();
 #ifdef __vita__
 sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_STOP);
 sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
@@ -297,9 +274,6 @@ startupPrep.resumePath = resumePath;
 startupPrep.playTimePath = playTimePath;
 startupPrep.playSessionPath = playSessionPath;
 startupPrep.categoriesPath = categoriesPath;
-startupPrep.favoritesPath = favPath;
-startupPrep.catalogPath = catalogPath;
-startupPrep.homebrewCatalogPath = homebrewCatalogPath;
 startupPrep.psvitaAlivePath = psvitaAlivePath;
 startupPrep.prepareCachedApps = library.empty() && !shot && !testControls && !testCategory &&
                                 !testIdle && !testLaunch && !testSettings && !testLanguage;
@@ -450,8 +424,6 @@ if (!cachedMap.empty() && !shot && !testStorePreview && !testControls && !testCa
     needAsyncScan = true;
 } else {
     apps = scan(library, effectiveCachePath);
-    applyCatalog(apps, catalogPath);
-    applyCatalog(apps, homebrewCatalogPath);
     applyPsvitaAliveCatalog(apps, psvitaAlivePath);
     applyMetaCache(apps, metaCache);
     customizeStore(apps);
@@ -505,7 +477,6 @@ auto effectiveCategory = [&](const App &app) {
     auto it = categoryOverrides.find(app.id);
     return it == categoryOverrides.end() ? appCategory(app) : it->second;
 };
-std::set<std::string> favorites = std::move(startupPrep.favorites);
 std::vector<float> cardScales(apps.size(), .85f);
 CoverAtlas coverAtlas;
 coverAtlas.init(apps.size());
@@ -789,7 +760,7 @@ auto footerPositions = [&](int index, const UpdateProgress *frameProgress = null
         action = cursor;
         cursor += 25 + textWidth(queued ? tr("Installation queued") : tr("Install"), 15) + 34;
     } else {
-        cursor += 25 + textWidth(tr("Open"), 15) + 34;
+        cursor += 25 + textWidth(tr(updates.isIncomplete(a.id) ? "Install" : "Open"), 15) + 34;
         if (hasAvailableUpdate(a)) {
             action = cursor;
             std::string actionText =
@@ -801,7 +772,7 @@ auto footerPositions = [&](int index, const UpdateProgress *frameProgress = null
 };
 
 if (needAsyncScan) {
-    libLoader.request(library, effectiveCachePath, catalogPath, homebrewCatalogPath, false);
+    libLoader.request(library, effectiveCachePath, false);
     startupLog.mark("library.scan.queued");
 }
 
@@ -928,7 +899,8 @@ auto storeFooterLayout = [&]() {
     bool canInstall =
         storeDetail >= 0 &&
         !std::any_of(apps.begin(), apps.end(),
-                     [&](const App &a) { return a.id == storeReleases[storeDetail].id; }) &&
+                     [&](const App &a) { return a.id == storeReleases[storeDetail].id &&
+                                !updates.isIncomplete(a.id); }) &&
         !updates.isQueued(UpdateService::storeJobId(storeReleases[storeDetail].id)) && !downloadState;
     if (canInstall) {
         layout.install = x;
@@ -941,40 +913,22 @@ auto storeFooterLayout = [&]() {
     layout.back = x;
     return layout;
 };
-auto installStoreDetail = [&]() {
-    if (storeDetail < 0 || storeDetail >= (int)storeReleases.size())
-        return;
-    const auto &r = storeReleases[storeDetail];
-    std::string jobId = UpdateService::storeJobId(r.id);
-    if (std::any_of(apps.begin(), apps.end(),
-                    [&](const App &a) { return !a.isVpk && a.id == r.id; }) ||
-        updates.isQueued(jobId) || storePendingCards.count(jobId))
-        return;
-#ifdef __vita__
-    if (!updates.enqueueStore(r)) {
-        announce(russianUi ? "Не удалось добавить загрузку" : "Could not queue download");
-        return;
-    }
-    App card;
-    card.id = jobId;
-    card.title = r.title;
-    card.category = "HB";
-    card.isVpk = true;
-    card.packageTitleId = r.id;
-    card.packagePath = UpdateService::storePackagePath(r.id);
-    card.packageVersion = r.version;
-    if (!r.description.empty()) {
-        card.description = r.description;
-        card.localDescription = true;
-    } else
-        setVpkFallbackDescription(card);
-    storePendingCards[jobId] = card;
+// Добавляет в библиотеку карточку задания магазина.
+auto trackStoreJob = [&](const UpdateJob &job, const std::string &description) {
+    // Фоновый поток обложек обращается к карточкам по индексу.
     if (coverAsync) {
         coverLoader.pauseAndWait();
         coverLoader.clear();
         coverLoader.resume();
     }
-    apps.push_back(std::move(card));
+    if (!addPendingStoreCard(job))
+        return;
+    if (!description.empty()) {
+        App &card = apps.back();
+        card.description = description;
+        card.localDescription = true;
+        storePendingCards[job.id] = card;
+    }
     coverAtlas.init(apps.size());
     iconChecked.assign(apps.size(), false);
     cardScales.assign(apps.size(), .85f);
@@ -982,9 +936,37 @@ auto installStoreDetail = [&]() {
     recountPrewarm();
     cardPositions.clear();
     cardSides.clear();
-    touchActivity(launchHistory, jobId);
+    touchActivity(launchHistory, job.id);
     saveHistory(historyPath, launchHistory);
     refresh(true);
+};
+auto installStoreDetail = [&]() {
+    if (storeDetail < 0 || storeDetail >= (int)storeReleases.size())
+        return;
+    const auto &r = storeReleases[storeDetail];
+    std::string jobId = UpdateService::storeJobId(r.id);
+    if (std::any_of(apps.begin(), apps.end(),
+                    [&](const App &a) { return !a.isVpk && a.id == r.id &&
+                                              !updates.isIncomplete(a.id); }) ||
+        updates.isQueued(jobId) || storePendingCards.count(jobId))
+        return;
+#ifdef __vita__
+    UpdateJob job;
+    if (updates.isIncomplete(r.id)) {
+        if (updates.enqueueIncomplete(r.id, job))
+            trackStoreJob(job, r.description);
+        return;
+    }
+    if (!updates.enqueueStore(r)) {
+        announce(russianUi ? "Не удалось добавить загрузку" : "Could not queue download");
+        return;
+    }
+    job.id = jobId;
+    job.title = r.title;
+    job.packageId = r.id;
+    job.version = r.version;
+    job.storeInstall = true;
+    trackStoreJob(job, r.description);
 #else
     announce(russianUi ? "Установка доступна на PS Vita" : "Installation is available on PS Vita");
 #endif

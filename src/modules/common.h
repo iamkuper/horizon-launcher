@@ -11,11 +11,9 @@ static constexpr int storeFilterY = 76, storeFilterH = 30, storeCardW = 279, sto
                      storeCardStepX = 291, storeCardStepY = 186, storeGridColumns = 3,
                      storeGridPadX = 0, storeGridPadY = 8, storeCardRadius = 9,
                      storeTitleIconSize = 48, storeCardFadeH = storeCardH, storeFooterFadeH = 248;
-#if defined(HORIZON_GXM) && !defined(HORIZON_SDL2_TEST)
-static constexpr const char *appVersion = "0.8.1 GXM";
-#else
-static constexpr const char *appVersion = "0.8.4";
-#endif
+// Единственное место с версией: отсюда ее берут интерфейс, сетевые запросы и скрипты сборки.
+#define HORIZON_VERSION "0.8.4"
+static constexpr const char *appVersion = HORIZON_VERSION;
 static constexpr int tabStartX = 76, tabY = 97, tabH = 34, tabGap = 13, tabPadding = 19,
                      tabFont = 14;
 static constexpr int cardX = 50, cardY = 171, cardSize = 144, cardStep = 144;

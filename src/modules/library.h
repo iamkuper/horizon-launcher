@@ -547,46 +547,6 @@ static int clearLocalCoverCache() {
 }
 #endif
 
-struct CatalogEntry {
-    std::string title, description;
-};
-// Дополняет записи названиями и описаниями из локального каталога.
-static void applyCatalog(std::vector<App> &apps, const std::string &path) {
-    std::ifstream f(path);
-    if (!f)
-        return;
-    std::unordered_map<std::string, CatalogEntry> entries;
-    entries.reserve(apps.size());
-    std::string line;
-    while (std::getline(f, line)) {
-        size_t a = line.find('\t');
-        if (a == std::string::npos)
-            continue;
-        size_t b = line.find('\t', a + 1);
-        if (b == std::string::npos)
-            continue;
-        size_t c = line.find('\t', b + 1);
-        std::string id = line.substr(0, a), title = line.substr(a + 1, b - a - 1),
-                    description = line.substr(b + 1, c == std::string::npos ? c : c - b - 1);
-        if (validId(id) && !title.empty())
-            entries[id] = {title, description};
-    }
-    for (App &app : apps) {
-        auto it = entries.find(metadataId(app));
-        if (it != entries.end()) {
-            app.title = cleanTitle(it->second.title);
-            app.localTitle = true;
-            if (!it->second.description.empty()) {
-                app.description = it->second.description;
-                if (!app.isVpk)
-                    app.localDescription = true;
-            }
-            app.wrappedDescReady = false;
-        }
-    }
-    sortAppsByTitle(apps);
-}
-
 // Компактный кеш хранит только записи установленных приложений, включая промахи.
 // Оба языка сохраняются вместе, поэтому смена языка не требует чтения большого каталога.
 using PsvitaAliveRows = std::unordered_map<std::string, std::array<std::string, 5>>;
@@ -724,8 +684,7 @@ static void applyPsvitaAliveCatalog(std::vector<App> &apps, const std::string &s
                 app.localDescription = true;
             changed = true;
         }
-        if (!row[4].empty())
-            app.latestVersion = row[4];
+        // row[4] не применяем: версия в поставляемом каталоге устаревает, ее сообщает сервер.
         app.wrappedDescReady = false;
     }
     if (changed && sortAfter)
@@ -791,7 +750,7 @@ struct LibraryLoader {
     bool hasJob = false;
     bool working = false;
     bool ready = false;
-    std::string library, cachePath, catalogPath, homebrewCatalogPath;
+    std::string library, cachePath;
     bool forceRescan = false;
     bool packagesOnly = false;
     std::vector<App> packageBase;
@@ -812,8 +771,6 @@ struct LibraryLoader {
             self->hasJob = false;
             std::string lib = self->library;
             std::string cache = self->cachePath;
-            std::string cat1 = self->catalogPath;
-            std::string cat2 = self->homebrewCatalogPath;
             bool force = self->forceRescan;
             bool scanPackages = self->packagesOnly;
             std::vector<App> base;
@@ -836,8 +793,6 @@ struct LibraryLoader {
                 std::set<std::string> seen;
                 scanVpkRoot("ux0:vpk", scanned, installed, seen);
                 scanVpkRoot("ux0:data/psvitaalive/downloads", scanned, installed, seen);
-                applyCatalog(scanned, cat1);
-                applyCatalog(scanned, cat2);
                 base.insert(base.end(), std::make_move_iterator(scanned.begin()),
                             std::make_move_iterator(scanned.end()));
                 scanned = std::move(base);
@@ -847,8 +802,6 @@ struct LibraryLoader {
 #endif
             } else {
                 scanned = scan(lib, cache, force);
-                applyCatalog(scanned, cat1);
-                applyCatalog(scanned, cat2);
                 customizeStore(scanned);
             }
             {
@@ -882,15 +835,12 @@ struct LibraryLoader {
         return thread != nullptr;
     }
 
-    void request(const std::string &lib, const std::string &cache, const std::string &cat1,
-                 const std::string &cat2, bool force) {
+    void request(const std::string &lib, const std::string &cache, bool force) {
         if (!thread)
             return;
         SDL_LockMutex(mutex);
         library = lib;
         cachePath = cache;
-        catalogPath = cat1;
-        homebrewCatalogPath = cat2;
         forceRescan = force;
         packagesOnly = false;
         hasJob = true;

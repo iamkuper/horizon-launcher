@@ -713,8 +713,7 @@ if (updates.takeCompleted(updateResults)) {
                                    : "Installation could not be completed");
             }
             if (libAsync)
-                libLoader.request(library, effectiveCachePath, catalogPath, homebrewCatalogPath,
-                                  true);
+                libLoader.request(library, effectiveCachePath, true);
             continue;
         }
         auto appIt = std::find_if(apps.begin(), apps.end(),
@@ -732,8 +731,7 @@ if (updates.takeCompleted(updateResults)) {
         }
         if (appIt == apps.end() && result.second) {
             if (libAsync)
-                libLoader.request(library, effectiveCachePath, catalogPath, homebrewCatalogPath,
-                                  true);
+                libLoader.request(library, effectiveCachePath, true);
         } else if (appIt != apps.end() && result.second) {
             if (appIt->isVpk) {
                 if (coverAsync)
@@ -752,8 +750,7 @@ if (updates.takeCompleted(updateResults)) {
                 notice.clear();
                 noticeUntil = 0;
                 if (libAsync)
-                    libLoader.request(library, effectiveCachePath, catalogPath, homebrewCatalogPath,
-                                      true);
+                    libLoader.request(library, effectiveCachePath, true);
             } else {
                 // Каталог мог обновиться во время установки, поэтому берем версию задания.
                 std::string installedVersion = updates.takeInstalledVersion(appIt->id);

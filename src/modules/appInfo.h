@@ -97,6 +97,10 @@ using PlayTimeMap = std::map<std::string, uint64_t>;
 static PlayTimeMap readPlayTimes(const std::string &path) {
     PlayTimeMap result;
     std::ifstream f(path);
+    if (!f) {
+        f.clear();
+        f.open(path + ".bak");
+    }
     std::string id;
     uint64_t seconds = 0;
     while (f >> id >> seconds)

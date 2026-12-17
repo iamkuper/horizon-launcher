@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integration checks for SFO discovery and normal keyboard/favorites events."""
+"""Integration checks for SFO discovery and normal keyboard events."""
 import os
 from pathlib import Path
 import struct
@@ -76,13 +76,6 @@ with tempfile.TemporaryDirectory(prefix='vita-launcher-test-') as tmp:
     legacy=Path(tmp)/'legacy-categories.txt';legacy.write_text('ABCD12345 PS1\n')
     legacy_result=subprocess.run([str(exe),'--library',str(lib),'--classify','--categories',str(legacy)],cwd=root,check=True,text=True,capture_output=True).stdout
     assert 'ABCD12345\tПроверка игры\tPSOne' in legacy_result,legacy_result
-    catalogue=Path(tmp)/'catalog.tsv';catalogue.write_text('ABCD12345\tНазвание из базы\tКраткое описание\tQ1\n',encoding='utf8')
-    catalog_listing=subprocess.run([str(exe),'--library',str(lib),'--list','--catalog',str(catalogue)],cwd=root,check=True,text=True,capture_output=True).stdout
-    assert 'ABCD12345\tНазвание из базы\tgd' in catalog_listing,catalog_listing
-    homebrew=Path(tmp)/'homebrew.tsv';homebrew.write_text('ABCD12345\tИмя homebrew\tОписание homebrew\nVITASHELL\tVitaShell\tFile manager\n',encoding='utf8')
-    details=subprocess.run([str(exe),'--library',str(lib),'--list-details','--catalog',str(catalogue),'--homebrew-catalog',str(homebrew)],cwd=root,check=True,text=True,capture_output=True).stdout
-    assert 'ABCD12345\tИмя homebrew\tgd\tОписание homebrew' in details,details
-    assert 'VITASHELL\tVitaShell\tgd\tFile manager' in details,details
     (item/'icon0.png').write_bytes(make_png(128,128,(20,230,40)))
     (item/'pic0.png').write_bytes(make_png(960,544,(220,20,30)))
     env=os.environ.copy();env['SDL_VIDEODRIVER']='dummy'
@@ -153,8 +146,6 @@ with tempfile.TemporaryDirectory(prefix='vita-launcher-test-') as tmp:
         assert launch.returncode==0 and 'launch history: PASS' in launch.stderr,launch.stderr
         app_id,timestamp,order=launches.read_text().strip().split()
         assert app_id=='DEMO00004' and int(timestamp)>0 and int(order)==expected_order,(app_id,timestamp,order)
-    fav=Path(tmp)/'favorites.txt'
-    test=subprocess.run([str(exe),'--test-controls','--favorites',str(fav)],cwd=root,env=env,text=True,capture_output=True,timeout=15)
+    test=subprocess.run([str(exe),'--test-controls'],cwd=root,env=env,text=True,capture_output=True,timeout=15)
     assert test.returncode==0 and 'controls: PASS' in test.stderr,(test.returncode,test.stderr)
-    assert fav.read_text().strip()=='DEMO00006',fav.read_text()
-print('PASS: SFO discovery, PNG cover, asynchronous background and LiveArea fallback, keyboard navigation, hold repeat, category persistence, uppercase, homebrew metadata priority, pinned store, idle power saving, screen dimming, charging animation, last-launch sorting and favorites')
+print('PASS: SFO discovery, PNG cover, asynchronous background and LiveArea fallback, keyboard navigation, hold repeat, category persistence, uppercase, pinned store, idle power saving, screen dimming, charging animation and last-launch sorting')

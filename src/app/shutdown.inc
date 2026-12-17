@@ -74,7 +74,8 @@ if (powerSleepLock)
 // Полный сброс выполняется после остановки потоков и закрытия журналов.
 if (fullResetRequested) {
 #ifdef __vita__
-    if (!removeTree(HORIZON_DATA_DIR ""))
+    bool updatesRemoved = removeTree(UpdateService::root());
+    if (!removeTree(HORIZON_DATA_DIR "") || !updatesRemoved)
         std::fprintf(stderr, "Could not completely remove Horizon data\n");
     sceIoMkdir(HORIZON_DATA_DIR "", 0777);
     int restartResult = sceAppMgrLoadExec("app0:eboot.bin", nullptr, nullptr);
@@ -82,7 +83,7 @@ if (fullResetRequested) {
     return 1;
 #else
     // На Mac сохраняем поставляемые с проектом изображения и каталоги.
-    const char *files[] = {"settings.txt", "favorites.txt", "categories.txt", "categories.txt.names", "psvitaalive_cache.tsv", "last_launches.txt",
+    const char *files[] = {"settings.txt", "categories.txt", "categories.txt.names", "psvitaalive_cache.tsv", "last_launches.txt",
                            "resume_selection.txt", "playtime.tsv", "play_session.txt",
                            "apps_cache.tsv", "meta_cache.tsv", "meta_check_time.txt",
                            "store_versions.tsv", "performance.log", "build/update_resume.tsv",
@@ -92,6 +93,9 @@ if (fullResetRequested) {
             std::remove((std::string(file) + suffix).c_str());
     std::error_code error;
     std::filesystem::remove_all("data/store_icons", error);
+    for (const auto &path : {UpdateService::root(), UpdateService::pausedDirectory(),
+                             UpdateService::incompleteDirectory()})
+        std::filesystem::remove_all(path, error);
     execv(argv[0], argv);
     std::perror("Horizon restart failed");
     return 1;

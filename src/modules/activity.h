@@ -6,6 +6,10 @@
 static std::map<std::string, std::string> readCustomNames(const std::string &path) {
     std::map<std::string, std::string> names;
     std::ifstream f(path);
+    if (!f) {
+        f.clear();
+        f.open(path + ".bak");
+    }
     std::string line;
     while (std::getline(f, line)) {
         size_t split = line.find('\t');

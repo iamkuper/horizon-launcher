@@ -53,6 +53,17 @@ auto launch = [&]() {
         storeIntroPhase = 1;
         return;
     }
+    // Игровые данные не распакованы: вместо запуска повторяем распаковку.
+    if (!a.isVpk && updates.isIncomplete(a.id)) {
+        UpdateJob job;
+        // Копии нужны: добавление карточки перемещает элементы apps.
+        const std::string packageId = a.id, description = a.description;
+        if (updates.enqueueIncomplete(packageId, job))
+            trackStoreJob(job, description);
+        else if (!updates.resumeDownload(job.id))
+            announce(tr("Wait for update to finish"));
+        return;
+    }
     if (updates.isQueued(a.id)) {
         announce(tr("Wait for update to finish"));
         return;
@@ -180,22 +191,6 @@ auto moveStoreSelection = [&](int dx, int dy) {
     }
 };
 
-auto toggle = [&]() {
-    if (visible.empty())
-        return;
-    std::string id = apps[visible[selected]].id;
-    if (favorites.count(id))
-        favorites.erase(id);
-    else
-        favorites.insert(id);
-    std::ofstream f(favPath, std::ios::trunc);
-    for (auto &v : favorites)
-        f << v << '\n';
-    if (!f)
-        announce("CANNOT SAVE FAVORITES");
-    else
-        announce(favorites.count(id) ? "ADDED TO FAVORITES" : "REMOVED FROM FAVORITES");
-};
 bool categoryPicker = false, settingsOpen = false, aboutOpen = false;
 bool configureOpen = false, renameOpen = false, renameReplace = false, renameImeSeen = false;
 int configureChoice = 0;
@@ -450,12 +445,10 @@ auto changeSetting = [&](int direction) {
         }
         coverAtlas.clear();
         if (libAsync) {
-            libLoader.request(library, effectiveCachePath, catalogPath, homebrewCatalogPath, true);
+            libLoader.request(library, effectiveCachePath, true);
             announce("Scanning applications...");
         } else {
             apps = scan(library, effectiveCachePath, true);
-            applyCatalog(apps, catalogPath);
-            applyCatalog(apps, homebrewCatalogPath);
             applyPsvitaAliveCatalog(apps, psvitaAlivePath);
             applyMetaCache(apps, metaCache);
             applyStoreUpdates(apps, storeReleases);

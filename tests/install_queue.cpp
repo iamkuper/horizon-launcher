@@ -36,6 +36,8 @@ template <class F> static bool waitFor(F ready) {
 static std::atomic<int> downloads{0};
 static std::atomic<bool> installOk{true};
 static std::string installedContent;
+static std::string gameArchive = "good.zip";
+static std::atomic<int> installs{0};
 
 // DEAD00001 всегда недоступен, остальные скачиваются сразу.
 static int fakeDownload(const UpdateJob &job, const std::string &path, UpdateService *self) {
@@ -43,10 +45,11 @@ static int fakeDownload(const UpdateJob &job, const std::string &path, UpdateSer
     UpdateService::setProgress(self, {job.id, job.title, 0, 0, 1, false});
     if (job.id == "DEAD00001")
         return -2;
-    copyFile("good.zip", path);
+    copyFile(job.stage ? gameArchive : "good.zip", path);
     return 1;
 }
 static bool fakeInstall(const UpdateJob &job, const std::string &folder) {
+    ++installs;
     installedContent = job.version + ":" + slurp(folder + "/eboot.bin");
     return installOk;
 }
@@ -186,6 +189,52 @@ static void testQueueSurvivesLaunch() {
     CHECK(UpdateService::loadPendingJobs().empty());
 }
 
+static void testIncompleteGameData() {
+    reset();
+    installs = 0;
+    StoreRelease r;
+    r.id = "SHOP00001";
+    r.title = "Shop";
+    r.version = "3.0";
+    r.downloadUrl = "https://example.invalid/shop";
+    r.gameFilesUrl = "https://example.invalid/data";
+    r.gameFilesPath = "ux0:data/shop";
+    const std::string target = r.gameFilesPath;
+    std::filesystem::remove_all("ux0:data");
+    // Файл на месте каталога имитирует ошибку записи.
+    std::filesystem::create_directories("ux0:data");
+    { std::ofstream(target) << "x"; }
+    UpdateJob job;
+    {
+        UpdateService s;
+        CHECK(s.start() && s.enqueueStore(r));
+        CHECK(finish(s)[0].second && s.isIncomplete(r.id));
+        CHECK(downloads == 2 && installs == 1);
+        s.close();
+    }
+    UpdateService s;
+    CHECK(s.start() && s.isIncomplete(r.id));
+    std::filesystem::remove(target);
+    CHECK(s.enqueueIncomplete(r.id, job) && job.stage == 2);
+    CHECK(finish(s)[0].second && !s.isIncomplete(r.id));
+    // Повтор только распаковывает: без загрузки и без переустановки.
+    CHECK(downloads == 2 && installs == 1 && slurp(target + "/eboot.bin") == "root");
+    CHECK(!s.enqueueIncomplete(r.id, job));
+    // Поврежденный архив скачивается заново, приложение не переустанавливается.
+    gameArchive = "corrupt.zip";
+    CHECK(s.enqueueStore(r) && finish(s)[0].second && s.isIncomplete(r.id));
+    gameArchive = "good.zip";
+    CHECK(s.enqueueIncomplete(r.id, job) && finish(s)[0].second && !s.isIncomplete(r.id));
+    CHECK(downloads == 5 && installs == 2);
+    s.close();
+}
+static void testBackupsAreRead() {
+    { std::ofstream("times.tsv.bak") << "GAME00001 120\n"; }
+    { std::ofstream("names.tsv.bak") << "GAME00001\tMy name\n"; }
+    CHECK(readPlayTimes("times.tsv")["GAME00001"] == 120);
+    CHECK(readCustomNames("names.tsv")["GAME00001"] == "My name");
+}
+
 int main() {
     UpdateService::testDownload = fakeDownload;
     UpdateService::testInstall = fakeInstall;
@@ -194,6 +243,8 @@ int main() {
     testVersionsAreNotMixed();
     testDeadServerDoesNotBlockQueue();
     testQueueSurvivesLaunch();
+    testIncompleteGameData();
+    testBackupsAreRead();
     std::printf("%s\n", failures ? "install queue: FAIL" : "install queue: PASS");
     return failures ? 1 : 0;
 }

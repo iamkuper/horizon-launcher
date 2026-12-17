@@ -95,9 +95,6 @@ struct StartupCpuPrep {
     const char *playTimePath = nullptr;
     const char *playSessionPath = nullptr;
     const char *categoriesPath = nullptr;
-    const char *favoritesPath = nullptr;
-    const char *catalogPath = nullptr;
-    const char *homebrewCatalogPath = nullptr;
     const char *psvitaAlivePath = nullptr;
     bool prepareCachedApps = false;
     stbi_uc *fontPixels = nullptr;
@@ -111,7 +108,6 @@ struct StartupCpuPrep {
     ResumeSelection resume;
     PlayTimeMap playTimes;
     std::map<std::string, int> categories;
-    std::set<std::string> favorites;
 
     static int run(void *raw) {
         auto &p = *static_cast<StartupCpuPrep *>(raw);
@@ -150,12 +146,6 @@ struct StartupCpuPrep {
                 p.apps.push_back(std::move(kv.second));
             std::sort(p.apps.begin(), p.apps.end(),
                       [](const App &a, const App &b) { return a.title < b.title; });
-            startupMark("startup.catalog.base.begin");
-            applyCatalog(p.apps, p.catalogPath);
-            startupMark("startup.catalog.base.done");
-            startupMark("startup.catalog.homebrew.begin");
-            applyCatalog(p.apps, p.homebrewCatalogPath);
-            startupMark("startup.catalog.homebrew.done");
             startupMark("startup.catalog.psvitaalive.begin");
             applyPsvitaAliveCatalog(p.apps, p.psvitaAlivePath);
             startupMark("startup.catalog.psvitaalive.done");
@@ -173,13 +163,6 @@ struct StartupCpuPrep {
         p.categories = readCategories(p.categoriesPath);
         p.playTimes = readPlayTimes(p.playTimePath);
         finishPlaySession(p.playSessionPath, p.playTimePath, p.playTimes);
-        {
-            std::ifstream f(p.favoritesPath);
-            std::string id;
-            while (f >> id)
-                if (validId(id))
-                    p.favorites.insert(id);
-        }
         startupMark("local.state.loaded");
         startupMark("startup.cpu.prepare.done");
         return 0;

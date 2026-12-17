@@ -16,8 +16,6 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 8; i++) {
             auto start = Clock::now();
             auto apps = scan(lib, warm ? cache : "", !warm);
-            applyCatalog(apps, root + "/catalog.tsv");
-            applyCatalog(apps, "data/homebrew_catalog.tsv");
             applyPsvitaAliveCatalog(apps, root + "/alive.tsv");
             auto end = Clock::now();
             if (i)

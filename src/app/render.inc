@@ -66,7 +66,8 @@ if (oledOff) {
             text(728 - textWidth(version, 16), 96, version, 16, {235, 243, 250, 240}, true);
         if (!date.empty())
             text(titleX, titleY + (titleCount - 1) * 28 + 39, date, 14, {193, 211, 225, 220});
-        bool installed = storeInstalledIds.count(release.id) != 0;
+        bool installed =
+            storeInstalledIds.count(release.id) != 0 && !updates.isIncomplete(release.id);
         std::string storeJob = UpdateService::storeJobId(release.id);
         const UpdateProgress &storeProgress = frameUpdate;
         bool queued = updates.isQueued(storeJob) || storePendingCards.count(storeJob);
@@ -356,7 +357,8 @@ if (oledOff) {
                                      storeCardFadeH};
                     SDL_RenderCopy(renderer, storeFadeTexture, nullptr, &fadeDst);
                 }
-                bool installed = !release.id.empty() && storeInstalledIds.count(release.id) != 0;
+                bool installed = !release.id.empty() && storeInstalledIds.count(release.id) != 0 &&
+                                 !updates.isIncomplete(release.id);
                 std::string jobId = UpdateService::storeJobId(release.id);
                 bool installing = frameUpdate.id == jobId &&
                                   (frameUpdate.phase == 2 || frameUpdate.phase == 5);
@@ -654,7 +656,9 @@ if (oledOff) {
             bool queuedAction =
                 current >= 0 && updates.isQueued(apps[current].id) && !updatingSelected;
             if (current < 0 || !apps[current].isVpk)
-                prompt(0, 50, tr("Open"), installationBusy ? 95 : 220);
+                prompt(0, 50,
+                       tr(current >= 0 && updates.isIncomplete(apps[current].id) ? "Install" : "Open"),
+                       installationBusy ? 95 : 220);
             if (actionX >= 0)
                 prompt(1, actionX,
                        apps[current].isVpk
@@ -874,7 +878,7 @@ if (testCategory && frame == 6) {
     break;
 }
 if (testControls && frame == 6) {
-    bool ok = category == 3 && favorites.count("DEMO00006");
+    bool ok = category == 1 && selected == 1;
     fprintf(stderr, "controls: %s\n", ok ? "PASS" : "FAIL");
     resultCode = ok ? 0 : 2;
     break;
