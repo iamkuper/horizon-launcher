@@ -22,6 +22,10 @@ static std::string storeIconCachePath(const std::string &directory, const StoreR
         path.replace(ext, 5, ".icon");
     return path;
 }
+// Иконка релиза в размер карточки библиотеки.
+static std::string storeCoverCachePath(const std::string &directory, const StoreRelease &release) {
+    return storeIconCachePath(directory, release) + ".cover";
+}
 static std::string storeCardImageUrl(const StoreRelease &release) {
     return release.screenshots.empty() ? release.icon : release.screenshots.front();
 }

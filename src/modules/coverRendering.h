@@ -579,29 +579,36 @@ static bool cacheVpkIconForInstalledApp(const App &package) {
     startupMark(saved ? "install.icon.cached" : "install.icon.save_failed", installed.id.c_str());
     return saved;
 }
-// Использует иконку магазина для установленного приложения.
-static bool cacheStoreIconForInstalledApp(const App &package, const StoreRelease &release,
-                                          const std::string &directory) {
-    if (!validId(package.packageTitleId) || release.icon.empty())
-        return false;
-    std::vector<Uint8> rgba;
-    if (!loadStoreCardCache(storeIconCachePath(directory, release), rgba, storeTitleIconSize,
-                            storeTitleIconSize))
-        return false;
-    SDL_Surface *raw =
-        SDL_CreateRGBSurfaceWithFormatFrom(rgba.data(), storeTitleIconSize, storeTitleIconSize, 32,
-                                           storeTitleIconSize * 4, SDL_PIXELFORMAT_RGBA32);
-    SDL_Color c = color(hashstr(package.packageTitleId));
+// Переводит иконку магазина в формат обложки приложения.
+static SDL_Surface *storeIconSurface(std::vector<Uint8> &rgba, int size, const std::string &titleId) {
+    SDL_Surface *raw = SDL_CreateRGBSurfaceWithFormatFrom(rgba.data(), size, size, 32, size * 4,
+                                                          SDL_PIXELFORMAT_RGBA32);
+    SDL_Color c = color(hashstr(titleId));
     SDL_Color bg{(Uint8)(c.r / 2), (Uint8)(c.g / 2), (Uint8)(c.b / 2), 255};
     SDL_Surface *icon = makeRgb565DitheredSurface(raw, cardSize, bg);
     if (raw)
         SDL_FreeSurface(raw);
+    return icon;
+}
+// Сохраняет иконку магазина как обложку приложения с указанным ID.
+// Возвращает false, если на диске нет ни чёткой, ни маленькой иконки.
+static bool cacheStoreIconAsCover(const std::string &id, const StoreRelease &release,
+                                  const std::string &directory) {
+    if (!validId(id) || release.icon.empty())
+        return false;
+    std::vector<Uint8> rgba;
+    int size = cardSize;
+    if (!loadStoreCardCache(storeCoverCachePath(directory, release), rgba, size, size)) {
+        size = storeTitleIconSize;
+        if (!loadStoreCardCache(storeIconCachePath(directory, release), rgba, size, size))
+            return false;
+    }
+    SDL_Surface *icon = storeIconSurface(rgba, size, release.id);
     if (!icon)
         return false;
-    App installed = package;
-    installed.id = package.packageTitleId;
-    installed.isVpk = false;
-    bool saved = saveRawCoverSurface(artPath(installed, "covers"), icon);
+    App card;
+    card.id = id;
+    bool saved = saveRawCoverSurface(artPath(card, "covers"), icon);
     SDL_FreeSurface(icon);
     return saved;
 }
@@ -669,6 +676,16 @@ struct CoverAtlas {
 
     bool has(int appIndex) const {
         return appIndex >= 0 && appIndex < (int)appSlots.size() && appSlots[appIndex].page >= 0;
+    }
+
+    // Освобождает место обложки, чтобы заменить ее другой.
+    void drop(int appIndex) {
+        if (!has(appIndex))
+            return;
+        for (int &occupant : pageAppIndex[appSlots[appIndex].page])
+            if (occupant == appIndex)
+                occupant = -1;
+        appSlots[appIndex] = Slot{};
     }
 
     // Размещает подготовленную обложку в атласе, учитывая видимые карточки при выборе места.

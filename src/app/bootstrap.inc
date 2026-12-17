@@ -463,6 +463,9 @@ if (testStorePreview)
 #endif
 
 std::map<std::string, App> storePendingCards;
+// Карточки загрузок, для которых уже получена чёткая иконка магазина.
+std::set<std::string> storeCoversReady;
+Uint32 storeCoversCheckAt = 0;
 // Возвращаем карточки незавершенных загрузок магазина после перезапуска.
 auto addPendingStoreCard = [&](const UpdateJob &job) {
     if (!job.storeInstall || !validId(job.packageId) || storePendingCards.count(job.id))
@@ -1040,8 +1043,16 @@ auto storeFooterLayout = [&]() {
     layout.back = x;
     return layout;
 };
+// Удаляет временную обложку карточки загрузки.
+auto removeStoreCardCover = [&](const std::string &id) {
+    App card;
+    card.id = id;
+    std::remove(artPath(card, "covers").c_str());
+    storeCoversReady.erase(id);
+};
 // Убирает карточку отмененной загрузки магазина.
 auto removeStoreCard = [&](const std::string &id) {
+    removeStoreCardCover(id);
     storePendingCards.erase(id);
     auto it = std::find_if(apps.begin(), apps.end(), [&](const App &a) { return a.id == id; });
     if (it == apps.end())
@@ -1080,6 +1091,12 @@ auto trackStoreJob = [&](const UpdateJob &job, const std::string &description) {
         card.localDescription = true;
         storePendingCards[job.id] = card;
     }
+    // Маленькая иконка уже загружена страницей магазина. Чёткую получим в фоне.
+    auto release = std::find_if(storeReleases.begin(), storeReleases.end(),
+                                [&](const StoreRelease &r) { return r.id == job.packageId; });
+    if (release != storeReleases.end())
+        cacheStoreIconAsCover(job.id, *release, storeAssetDir);
+    storeCoversCheckAt = 0;
     coverAtlas.init(apps.size());
     iconChecked.assign(apps.size(), false);
     cardScales.assign(apps.size(), .85f);

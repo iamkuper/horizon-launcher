@@ -159,6 +159,48 @@ for (const auto &ready : readyStoreCards)
             entry.second.texture = storeTextureFromRgba(ready.rgba, ready.w, ready.h);
             redraw = true;
         }
+// Заменяем маленькую иконку карточки загрузки на чёткую.
+for (auto &ready : readyStoreCards) {
+    if (ready.w != cardSize || ready.h != cardSize)
+        continue;
+    for (const auto &entry : storePendingCards) {
+        if (entry.second.packageTitleId != ready.id || !storeCoversReady.insert(entry.first).second)
+            continue;
+        SDL_Surface *surface = storeIconSurface(ready.rgba, cardSize, ready.id);
+        if (!surface)
+            continue;
+        saveRawCoverSurface(artPath(entry.second, "covers"), surface);
+        for (size_t i = 0; i < apps.size(); ++i)
+            if (apps[i].id == entry.first) {
+                coverAtlas.drop((int)i);
+                iconChecked[i] = coverAtlas.insert((int)i, surface, visible, 0, (int)visible.size());
+                break;
+            }
+        SDL_FreeSurface(surface);
+        auto icon = taskIcons.find(entry.first);
+        if (icon != taskIcons.end()) {
+            if (icon->second.texture)
+                SDL_DestroyTexture(icon->second.texture);
+            taskIcons.erase(icon);
+        }
+        redraw = true;
+    }
+}
+// Запрос повторяем: магазин очищает очередь изображений, а сеть может появиться позже.
+if (storeCoversReady.size() < storePendingCards.size() &&
+    SDL_TICKS_PASSED(SDL_GetTicks(), storeCoversCheckAt)) {
+    storeCoversCheckAt = SDL_GetTicks() + 500;
+    for (const auto &entry : storePendingCards) {
+        if (storeCoversReady.count(entry.first))
+            continue;
+        auto release = std::find_if(
+            storeReleases.begin(), storeReleases.end(),
+            [&](const StoreRelease &r) { return r.id == entry.second.packageTitleId; });
+        if (release != storeReleases.end() && !release->icon.empty())
+            storeIconLoader.request(release->icon, storeCoverCachePath(storeAssetDir, *release),
+                                    release->id, cardSize, cardSize, 0);
+    }
+}
 if (storeImagesReady && storeOpen) {
     for (auto &ready : readyStoreCards) {
         if (ready.w == galleryW && ready.h == galleryH) {
@@ -764,6 +806,7 @@ if (updates.takeCompleted(updateResults)) {
         if (storeCard != storePendingCards.end()) {
             App card = storeCard->second;
             storePendingCards.erase(storeCard);
+            removeStoreCardCover(result.first);
             if (result.second) {
                 if (coverAsync)
                     coverLoader.pauseAndWait();
@@ -773,7 +816,7 @@ if (updates.takeCompleted(updateResults)) {
                         storeReleases.begin(), storeReleases.end(),
                         [&](const StoreRelease &r) { return r.id == card.packageTitleId; });
                     if (release != storeReleases.end())
-                        iconCached = cacheStoreIconForInstalledApp(card, *release, storeAssetDir);
+                        iconCached = cacheStoreIconAsCover(card.packageTitleId, *release, storeAssetDir);
                 }
                 if (!iconCached)
                     startupMark("store.install.icon.missing", card.packageTitleId.c_str());
