@@ -85,8 +85,7 @@ if (networkChecksReady && deviceStatus.network == 1 && !updates.busy() && !ftp.u
             UpdateService::fileSize(UpdateService::selfPackagePath(selfRelease.version)) > 0;
         // Сообщаем о каждом выпуске один раз, дальше он виден в настройках.
         if (selfUpdateAvailable(selfRelease) && selfRelease.version != knownVersion)
-            announce((russianUi ? "Доступна новая версия Horizon: " : "New Horizon version: ") +
-                     selfRelease.version + (russianUi ? ". Настройки > Система" : ". Settings > System"));
+            announce((russianUi ? "Доступен Horizon " : "Horizon available: ") + selfRelease.version);
         redraw = true;
     }
 }
@@ -715,10 +714,10 @@ if (updates.takeCompleted(updateResults)) {
     for (const auto &result : updateResults) {
         if (result.first == selfTitleId) {
             selfPackageReady = result.second;
-            announce(result.second ? (russianUi ? "Новая версия Horizon сохранена в ux0:vpk"
-                                                : "New Horizon version saved to ux0:vpk")
-                                   : (russianUi ? "Не удалось скачать новую версию Horizon"
-                                                : "Could not download the new Horizon version"));
+            announce(result.second ? (russianUi ? "Horizon сохранён в ux0:vpk"
+                                                : "Horizon saved to ux0:vpk")
+                                   : (russianUi ? "Не удалось скачать Horizon"
+                                                : "Could not download Horizon"));
             continue;
         }
         auto storeCard = storePendingCards.find(result.first);

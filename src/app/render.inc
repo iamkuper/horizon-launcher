@@ -186,11 +186,6 @@ if (oledOff) {
         }
         buttonIcon(4, footer.back, 501, 18, 210);
         text(footer.back + 25, 501, russianUi ? "Назад" : "Back", 15, {230, 238, 244, 220});
-        // На странице приложения сообщение выводим один раз, в правом нижнем углу.
-        if (SDL_GetTicks() < noticeUntil) {
-            std::string label = fitTextToWidth(notice, 14, 310);
-            text(910 - textWidth(label, 14), 501, label, 14, {220, 231, 240, 230});
-        }
     } else if (storeOpen) {
         text(50, 26, "Horizon Store", 23, {245, 249, 252, 255}, true);
         roundRect(300, 22, 360, 36, 18, {0, 0, 0, 105});
@@ -772,10 +767,12 @@ if (oledOff) {
         text(505, 326, russianUi ? "Отмена" : "Cancel", 16, {245, 249, 252, 255});
     }
 
-    if (SDL_GetTicks() < noticeUntil && !(storeOpen && storeDetail >= 0)) {
-        roundRect(50, 466, std::min(screenWidth - 100, textWidth(notice, 15) + 24), 27, 7,
-                  {7, 13, 20, 205});
-        text(62, 470, notice, 15);
+    // Все уведомления выводим в правом нижнем углу поверх подсказок.
+    if (SDL_GetTicks() < noticeUntil) {
+        std::string label = fitTextToWidth(notice, 14, 420);
+        int width = textWidth(label, 14) + 24;
+        roundRect(910 - width, 496, width, 28, 7, {7, 13, 20, 235});
+        text(922 - width, 501, label, 14, {230, 238, 244, 240});
     }
     if (screenDimmed) {
         const Uint8 amounts[] = {100, 160, 205, 230, 242, 255};
