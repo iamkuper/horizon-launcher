@@ -347,16 +347,37 @@ auto downloadPlate = [&]() {
     if (tasks.empty() || tasks[0].state == DownloadTask::paused)
         return plate;
     const DownloadTask &task = tasks[0];
-    plate.label = taskState(task);
-    if (task.state == DownloadTask::downloading && task.total)
-        plate.label += " " + std::to_string(std::min<uint64_t>(100, task.received * 100 / task.total)) + "%";
-    const std::string others = tasks.size() > 1 ? "  +" + std::to_string(tasks.size() - 1) : "";
     const int frameWidth = 12 + 10 + plateKeySize + 8;
     // Название сокращаем до свободного места, а если его почти нет, убираем.
-    const int room = 910 - footerRight - 20 - frameWidth - textWidth(plate.label + ": " + others, 13);
-    if (room >= 50)
-        plate.label += ": " + fitTextToWidth(taskTitle(task), 13, std::min(190, room));
-    plate.label += others;
+    auto withTitle = [&](const std::string &label) {
+        const int room = 910 - footerRight - 20 - frameWidth - textWidth(label + " · ", 13);
+        return room < 50 ? label
+                         : label + " · " + fitTextToWidth(taskTitle(task), 13, std::min(190, room));
+    };
+    if (task.state == DownloadTask::downloading) {
+        plate.label = russianUi ? "Идёт загрузка" : "Downloading";
+        if (task.total) {
+            // Обе величины показываем в единицах полного размера.
+            const bool large = task.total >= (1ull << 30);
+            const double unit = large ? (double)(1ull << 30) : (double)(1ull << 20);
+            char size[64];
+            std::snprintf(size, sizeof size, large || task.total < (10ull << 20) ? "%.1f / %.1f " : "%.0f / %.0f ",
+                          std::min(task.received, task.total) / unit, task.total / unit);
+            std::string amount = std::string(size) + (large ? (russianUi ? "ГБ" : "GB") : (russianUi ? "МБ" : "MB"));
+            if (russianUi)
+                std::replace(amount.begin(), amount.end(), '.', ',');
+            const std::string full = plate.label + " · " + amount;
+            // Рядом с длинными подсказками кнопок оставляем только размер.
+            const bool fits = footerRight + 20 + textWidth(full, 13) + frameWidth <= 910;
+            plate.label = fits ? full : amount;
+        }
+    } else if (task.state == DownloadTask::installing) {
+        plate.label = withTitle(russianUi ? "Установка" : "Installing");
+    } else if (task.state == DownloadTask::unpacking) {
+        plate.label = withTitle(russianUi ? "Распаковка" : "Unpacking");
+    } else {
+        plate.label = russianUi ? "Загрузка в очереди" : "Download queued";
+    }
     const int width = textWidth(plate.label, 13) + frameWidth;
     plate.box = {910 - width, 496, width, 28};
     return plate;
