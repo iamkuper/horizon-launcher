@@ -11,6 +11,8 @@ if [ -n "${HORIZON_TEST_VERSION:-}" ]; then
 fi
 test -n "$APP_VER"
 mkdir -p build_gxm build_vita
+# Плагины нужны раньше: из них берется библиотека для кнопки PS.
+./build_return_plugin.sh
 # SDL2 upstream contains the native Vita GXM renderer. Keep it separate from the SDK SDL.
 SDL_REV=98d1f3a45aae568ccd6ed5fec179330f47d4d356
 if [ ! -d build_gxm/sdl-src/.git ]; then
@@ -37,7 +39,7 @@ if (w,h,depth,kind)!=(128,128,8,3):
 PYCHECK
 arm-vita-eabi-gcc -std=gnu11 -O2 -mfloat-abi=hard -c third_party/libftpvita/ftpvita.c -o build_vita/ftpvita.o
 arm-vita-eabi-gcc -std=gnu11 -O2 -mfloat-abi=hard -c src/sha1.c -o build_vita/sha1.o
-arm-vita-eabi-g++ -std=c++17 -O2 -mfloat-abi=hard -fno-lto -Wl,-q,-z,max-page-size=0x10000 -Wl,-T,src/vita_sce_room.ld -I"$PWD/build_gxm/sdl-install/include/SDL2" -DHORIZON_GXM ${HORIZON_TEST_VERSION:+"-DHORIZON_VERSION=\"$HORIZON_TEST_VERSION\""} src/main.cpp build_vita/ftpvita.o build_vita/sha1.o -o build_vita/launcher.elf $("$PWD/build_gxm/sdl-install/bin/sdl2-config" --static-libs) -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz -lzstd -lpthread -lSceHttp_stub -lSceSsl_stub -lSceNet_stub -lSceNetCtl_stub -lSceRegistryMgr_stub -lSceSysmodule_stub -lSceSqlite_stub -lScePromoterUtil_stub
+arm-vita-eabi-g++ -std=c++17 -O2 -mfloat-abi=hard -fno-lto -Wl,-q,-z,max-page-size=0x10000 -Wl,-T,src/vita_sce_room.ld -I"$PWD/build_gxm/sdl-install/include/SDL2" -DHORIZON_GXM ${HORIZON_TEST_VERSION:+"-DHORIZON_VERSION=\"$HORIZON_TEST_VERSION\""} src/main.cpp build_vita/ftpvita.o build_vita/sha1.o -o build_vita/launcher.elf $("$PWD/build_gxm/sdl-install/bin/sdl2-config" --static-libs) -Lbuild_vita/cover-stubs -lHorizonCover_stub_weak -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz -lzstd -lpthread -lSceHttp_stub -lSceSsl_stub -lSceNet_stub -lSceNetCtl_stub -lSceRegistryMgr_stub -lSceSysmodule_stub -lSceSqlite_stub -lScePromoterUtil_stub
 vita-elf-create build_vita/launcher.elf build_vita/launcher.velf
 vita-make-fself build_vita/launcher.velf build_vita/eboot.bin
 vita-mksfoex -s TITLE_ID=VLCH00001 -s APP_VER="$APP_VER" "Horizon" build_vita/param.sfo

@@ -317,6 +317,16 @@ if (testCategory && frame >= 1 && frame <= 5) {
     key.key.keysym.sym = frame == 1 ? SDLK_c : (frame == 3 || frame == 4 ? SDLK_RIGHT : SDLK_RETURN);
     SDL_PushEvent(&key);
 }
+// Из настроек и чужой категории одна клавиша возвращает на главную страницу.
+if (testControls && ((frame >= 7 && frame <= 9) || frame == 11)) {
+    SDL_Event key{};
+    key.type = SDL_KEYDOWN;
+    key.key.keysym.sym = frame == 7   ? SDLK_e
+                         : frame == 8 ? SDLK_s
+                         : frame == 9 ? SDLK_RETURN
+                                      : SDLK_HOME;
+    SDL_PushEvent(&key);
+}
 if (testControls && frame >= 1 && frame <= 3) {
     SDL_Event key{};
     key.type = SDL_KEYDOWN;
@@ -324,6 +334,17 @@ if (testControls && frame >= 1 && frame <= 3) {
     SDL_PushEvent(&key);
 }
 
+#ifdef __vita__
+// Короткое нажатие PS ловит плагин. Без него вызов возвращает ошибку, а PS открывает LiveArea.
+// Опрос также сообщает плагину, что Horizon отвечает: иначе тот вернет кнопку системе.
+if (horizonHomePoll() == 1) {
+    startupLog.mark("ps.home");
+    SDL_Event key{};
+    key.type = SDL_KEYDOWN;
+    key.key.keysym.sym = SDLK_HOME;
+    SDL_PushEvent(&key);
+}
+#endif
 // Разбираем все накопленные события SDL. Первое нажатие после затемнения одновременно будит экран и передается обычным обработчикам.
 SDL_Event e;
 while (!quit && SDL_PollEvent(&e))

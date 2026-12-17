@@ -16,3 +16,8 @@ HorizonCover:
         - horizonMenuStatus
         - horizonMenuPoll
         - horizonMenuError
+    HorizonHome:
+      syscall: true
+      functions:
+        - horizonHomePoll
+        - horizonHomeListen

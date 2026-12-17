@@ -32,6 +32,7 @@ enum {
     frontUs = 1500000,       // Игра без новых кадров считается свернутой.
     closeLimitUs = 5000000,
     releaseLimitUs = 700000,
+    homeAliveUs = 3000000,   // Horizon молчит дольше: он занят или завис, PS отдаем системе.
     suspendStatus = 0x1C
 };
 // Функции SceProcessmgr: номера отличаются в прошивках до 3.60 и после.
@@ -46,6 +47,9 @@ static uint32_t *backup, *line;
 static volatile int menuRunning, artReady, listening, menuOpen, closeChosen, menuFailed, menuErrorCode;
 static volatile SceUID suspended;
 static volatile SceInt64 frameAt, closingUntil;
+static volatile SceUID home, homeGuid, homeCaller;
+static volatile SceInt64 homeSeenAt;
+static volatile int homeListening, homePressed;
 static MenuStatus status;
 static MenuPlaces places;
 static SceDisplayFrameBuf screen;
@@ -162,8 +166,8 @@ static int menuWork(SceSize size, void *data) {
     uint32_t last = ~0u;
     SceInt64 pressedAt = 0, tickAt = 0;
     while (menuRunning) {
-        ksceKernelDelayThread(listening || menuOpen ? pollUs : idleUs);
-        if (!listening && !menuOpen) {
+        ksceKernelDelayThread(listening || menuOpen || homeListening ? pollUs : idleUs);
+        if (!listening && !menuOpen && !homeListening) {
             last = ~0u;
             pressedAt = 0;
             continue;
@@ -178,7 +182,9 @@ static int menuWork(SceSize size, void *data) {
             if (released && pressedAt) {
                 const int brief = time - pressedAt < shortPressUs;
                 pressedAt = 0;
-                if (brief && artReady && time - frameAt < frontUs)
+                if (brief && homeListening)
+                    homePressed = 1;
+                else if (brief && listening && artReady && time - frameAt < frontUs)
                     openMenu();
             }
             continue;
@@ -294,6 +300,23 @@ static int install(SceSize size, void *data) {
     return 0;
 }
 
+static int installHome(SceSize size, void *data) {
+    (void)size;
+    (void)data;
+    installMenu();
+    return 0;
+}
+
+// Стек системного вызова мал, поэтому установку выполняет отдельный поток.
+static void runInstall(SceKernelThreadEntry entry) {
+    SceUID thread = ksceKernelCreateThread("horizon_cover", entry, 0x40, 0x2000, 0, 0, NULL);
+    if (thread < 0)
+        return;
+    if (ksceKernelStartThread(thread, 0, NULL) >= 0)
+        ksceKernelWaitThreadEnd(thread, NULL, NULL);
+    ksceKernelDeleteThread(thread);
+}
+
 static void clear(void) {
     menuOpen = listening = artReady = 0;
     closeChosen = menuFailed = 0;
@@ -310,15 +333,8 @@ int horizonCoverArm(int pid, int limitMs) {
     if (!shell)
         shell = caller;
     if (caller == shell && pid > 0 && limitMs > 0) {
-        if (frameHook < 0) {
-            // Стек системного вызова мал, поэтому перехват ставит отдельный поток.
-            SceUID thread = ksceKernelCreateThread("horizon_cover", install, 0x40, 0x2000, 0, 0, NULL);
-            if (thread >= 0) {
-                if (ksceKernelStartThread(thread, 0, NULL) >= 0)
-                    ksceKernelWaitThreadEnd(thread, NULL, NULL);
-                ksceKernelDeleteThread(thread);
-            }
-        }
+        if (frameHook < 0)
+            runInstall(install);
         if (frameHook >= 0 && eventHandler >= 0) {
             clear();
             limitUs = (SceInt64)(limitMs < maxLimitMs ? limitMs : maxLimitMs) * 1000;
@@ -397,6 +413,44 @@ int horizonMenuError(void) {
     return menuErrorCode;
 }
 
+int horizonHomePoll(void) {
+    int state, result = 0;
+    ENTER_SYSCALL(state);
+    homeCaller = ksceKernelGetProcessId();
+    homeSeenAt = ksceKernelGetSystemTimeWide();
+    if (home && (homeCaller == home || homeCaller == homeGuid))
+        result = __atomic_exchange_n(&homePressed, 0, __ATOMIC_ACQ_REL);
+    EXIT_SYSCALL(state);
+    return result;
+}
+
+int horizonHomeListen(int pid, int listen) {
+    static int tried;
+    int state, result = 0;
+    ENTER_SYSCALL(state);
+    const SceUID caller = ksceKernelGetProcessId();
+    if (!shell)
+        shell = caller;
+    if (caller == shell) {
+        if (pid != home) {
+            homeListening = homePressed = 0;
+            homeGuid = pid > 0 ? kscePUIDtoGUID(caller, pid) : 0;
+            home = pid;
+        }
+        if (home && !tried) {
+            tried = 1;
+            runInstall(installHome);
+        }
+        result = home && menuWorker >= 0 && (homeCaller == home || homeCaller == homeGuid) &&
+                 ksceKernelGetSystemTimeWide() - homeSeenAt < homeAliveUs;
+        homeListening = result && listen;
+        if (!homeListening)
+            homePressed = 0;
+    }
+    EXIT_SYSCALL(state);
+    return result;
+}
+
 void _start() __attribute__((weak, alias("module_start")));
 int module_start(SceSize size, const void *data) {
     (void)size;
@@ -407,6 +461,7 @@ int module_start(SceSize size, const void *data) {
 int module_stop(SceSize size, const void *data) {
     (void)size;
     (void)data;
+    homeListening = 0;
     clear();
     if (menuWorker >= 0) {
         menuRunning = 0;

@@ -83,10 +83,11 @@ static int readMark(char *game) {
 }
 
 // Возвращает 0, если система не отдала список: тогда решений не принимаем.
-static int look(const char *game, ReturnInput *in, SceUID *gamePid, int *gameApp) {
+static int look(const char *game, ReturnInput *in, SceUID *gamePid, int *gameApp,
+                SceUID *horizonPid) {
     SceInt32 ids[16];
     sceClibMemset(in, 0, sizeof *in);
-    *gamePid = 0;
+    *gamePid = *horizonPid = 0;
     int count = sceAppMgrGetRunningAppIdListForShell(ids, 16);
     if (count < 0)
         return 0;
@@ -100,9 +101,10 @@ static int look(const char *game, ReturnInput *in, SceUID *gamePid, int *gameApp
         sceClibMemset(name, 0, sizeof name);
         if (sceAppMgrGetNameById(pid, name) < 0)
             continue;
-        if (!sceClibStrncmp(name, HORIZON, 10))
+        if (!sceClibStrncmp(name, HORIZON, 10)) {
             in->horizon = 1;
-        else if (game[0] && !sceClibStrncmp(name, game, 10)) {
+            *horizonPid = pid;
+        } else if (game[0] && !sceClibStrncmp(name, game, 10)) {
             in->game = 1;
             *gamePid = pid;
             *gameApp = ids[i];
@@ -135,6 +137,31 @@ static void menuUnlock(void) {
     if (result < 0)
         note("PS unlock", result);
     menu.locked = 0;
+}
+
+// Внутри Horizon короткое нажатие PS открывает его главную страницу. Кнопка занята, только пока
+// Horizon отвечает: если он завис или свернут, PS работает как обычно.
+static void homeStep(SceUID pid) {
+    static int locked;
+    static SceUID refused;
+    if (!menu.lock || !menu.unlock || (pid && pid == refused))
+        return;
+    if (!pid && !locked)
+        return;
+    const int alive = horizonHomeListen(pid, locked) == 1;
+    if (alive && !locked) {
+        const int result = menu.lock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN_2);
+        note("home PS lock", result);
+        if (result < 0) {
+            refused = pid;
+            return;
+        }
+        locked = 1;
+        horizonHomeListen(pid, 1);
+    } else if (!alive && locked) {
+        note("home PS unlock", menu.unlock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN_2));
+        locked = 0;
+    }
 }
 
 static void menuSendStatus(unsigned now) {
@@ -274,9 +301,11 @@ static int work(SceSize size, void *data) {
             sceIoRemove(STARTING);
         }
         ReturnInput in;
-        SceUID gamePid;
+        SceUID gamePid, horizonPid;
         int gameApp = 0;
-        if (look(game, &in, &gamePid, &gameApp)) {
+        if (look(game, &in, &gamePid, &gameApp, &horizonPid)) {
+            if (cover)
+                homeStep(in.game ? 0 : horizonPid); // Замок PS общий, меню игры важнее.
             const int closing = logic.state >= returnPlaying && !in.game;
             in.cancel = closing && skipHeld();
             if (closing && in.horizon)
@@ -325,6 +354,8 @@ static int work(SceSize size, void *data) {
                                                             : 500 * 1000);
     }
     menuUnlock();
+    if (cover)
+        homeStep(0);
     if (armed)
         horizonCoverOff();
     // Штатная выгрузка не считается неудачным запуском.
@@ -347,7 +378,7 @@ int module_start(SceSize size, const void *data) {
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     sceIoMkdir(FOLDER, 0777);
-    writeFile(LOG, "Horizon Return 6\n", SCE_O_TRUNC);
+    writeFile(LOG, "Horizon Return 7\n", SCE_O_TRUNC);
     writeFile(STARTING, "1", SCE_O_TRUNC);
     // Без защитного файла не работаем.
     if (!exists(STARTING))

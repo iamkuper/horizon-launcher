@@ -156,5 +156,5 @@ with tempfile.TemporaryDirectory(prefix='vita-launcher-test-') as tmp:
         assert saved['DEMO00004'][0]>200 and saved['DEMO00004'][1]==expected_order,saved
         assert max(saved,key=lambda app:saved[app][1])=='DEMO00004',saved
     test=subprocess.run([str(exe),*own_history(),'--test-controls'],cwd=root,env=env,text=True,capture_output=True,timeout=15)
-    assert test.returncode==0 and 'controls: PASS' in test.stderr,(test.returncode,test.stderr)
+    assert test.returncode==0 and 'controls: PASS' in test.stderr and 'home: PASS' in test.stderr,(test.returncode,test.stderr)
 print('PASS: SFO discovery, PNG cover, asynchronous background and LiveArea fallback, keyboard navigation, hold repeat, category persistence, uppercase, pinned store, idle power saving, screen dimming, charging animation and last-launch sorting')

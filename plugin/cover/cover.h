@@ -18,4 +18,10 @@ int horizonMenuStatus(const void *status);
 // listen разрешает открывать меню коротким нажатием PS.
 int horizonMenuPoll(int listen);
 int horizonMenuError(void);
+
+// Библиотека HorizonHome: кнопка PS внутри самого Horizon.
+// Horizon вызывает постоянно. 1 - PS коротко нажали, пора на главную страницу.
+int horizonHomePoll(void);
+// Вызывает плагин возврата. 1 - Horizon с этим номером недавно отвечал. listen разрешает ловить PS.
+int horizonHomeListen(int pid, int listen);
 #endif

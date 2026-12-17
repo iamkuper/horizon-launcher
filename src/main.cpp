@@ -63,6 +63,7 @@
 #include <psp2/registrymgr.h>
 extern "C" {
 #include "../third_party/libftpvita/ftpvita.h"
+#include "../plugin/cover/cover.h"
 }
 #include <psp2/io/devctl.h>
 #include <psp2/io/fcntl.h>

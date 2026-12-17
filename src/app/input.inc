@@ -772,6 +772,31 @@ auto opensDownloads = [&](const SDL_Event &e) {
     return downloadsAvailable() && SDL_PointInRect(&point, &downloadPlateBox) == SDL_TRUE;
 };
 
+// Закрывает все экраны и показывает начальную категорию библиотеки. Загрузки и удаление продолжаются.
+auto goHome = [&]() {
+    cancelConfirmId.clear();
+    uninstallConfirm = fullResetConfirm = downloadsOpen = configureOpen = false;
+    aboutOpen = transferOpen = categoryPicker = false;
+    if (renameOpen)
+        closeRename(false);
+    if (appListOpen)
+        closeAppList();
+    settingsOpen = false;
+    settingsPage = 0;
+    if (storeKeyboardOpen || storeOpen)
+        SDL_StopTextInput();
+    storeKeyboardOpen = storeSearchFocused = storeSearchReplaceOnInput = false;
+    if (storeDetail >= 0)
+        closeStoreDetail();
+    storeOpen = false;
+    storeIntroPhase = 0;
+    storeNavRepeat = storeCategoryRepeat = 0;
+    keyRepeat.direction = padRepeat.direction = stickRepeat.direction = 0;
+    category = settings.values[0];
+    selected = 0;
+    refresh(true, false);
+};
+
 auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
     if (e.type == SDL_APP_TERMINATING || e.type == SDL_QUIT ||
         (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE)) {
@@ -848,7 +873,9 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
     redraw = true;
     if (physicalInput)
         lastInput = SDL_GetTicks();
-    if (!cancelConfirmId.empty())
+    if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_HOME)
+        goHome();
+    else if (!cancelConfirmId.empty())
         handleConfirmEvent(e, confirmCancelDownload, [&] { cancelConfirmId.clear(); });
     else if (uninstallConfirm)
         handleConfirmEvent(e, confirmUninstall, [&] { uninstallConfirm = false; });

@@ -1150,6 +1150,21 @@ if (testCategory && frame == 7) {
 if (testControls && frame == 6) {
     bool ok = category == 1 && selected == 1;
     fprintf(stderr, "controls: %s\n", ok ? "PASS" : "FAIL");
+    if (!ok) {
+        resultCode = 2;
+        break;
+    }
+}
+if (testControls && frame == 10 &&
+    (!settingsOpen || settingsPage == 0 || category == settings.values[0])) {
+    fprintf(stderr, "home: FAIL, could not leave the main page\n");
+    resultCode = 2;
+    break;
+}
+if (testControls && frame == 13) {
+    bool ok = !settingsOpen && settingsPage == 0 && category == settings.values[0] &&
+              selected == initialSelection(visible, apps, category);
+    fprintf(stderr, "home: %s\n", ok ? "PASS" : "FAIL");
     resultCode = ok ? 0 : 2;
     break;
 }
