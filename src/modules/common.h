@@ -12,7 +12,7 @@ static constexpr int storeFilterY = 76, storeFilterH = 30, storeCardW = 279, sto
                      storeGridPadX = 0, storeGridPadY = 8, storeCardRadius = 9,
                      storeTitleIconSize = 48, storeCardFadeH = storeCardH, storeFooterFadeH = 248;
 // Единственное место с версией: отсюда ее берут интерфейс, сетевые запросы и скрипты сборки.
-#define HORIZON_VERSION "0.8.4"
+#define HORIZON_VERSION "0.8.5"
 static constexpr const char *appVersion = HORIZON_VERSION;
 static constexpr int tabStartX = 76, tabY = 97, tabH = 34, tabGap = 13, tabPadding = 19,
                      tabFont = 14;
