@@ -2,9 +2,9 @@
 #ifndef RETURN_LOGIC_H
 #define RETURN_LOGIC_H
 
-enum { returnDelay = 0, returnGameWait = 30000, returnRetry = 200, returnTries = 25 };
+enum { returnDelay = 0, returnGameWait = 30000, returnRetry = 200, returnTries = 25, returnOpenWait = 30000 };
 
-typedef enum { returnIdle, returnWaitGame, returnPlaying, returnClosed, returnOpening } ReturnState;
+typedef enum { returnIdle, returnWaitGame, returnPlaying, returnClosed, returnOpening, returnOpened } ReturnState;
 typedef enum { returnNothing, returnReadMark, returnOpen } ReturnAction;
 
 typedef struct {
@@ -27,6 +27,13 @@ static void returnReset(ReturnLogic *r, int horizonSeen) {
 // Horizon закрылся и оставил метку с игрой.
 static void returnBegin(ReturnLogic *r, unsigned now) {
     r->state = returnWaitGame;
+    r->since = now;
+}
+
+// Система приняла запрос на открытие Horizon. Некоторые игры при старте перезапускают себя:
+// тогда вместо Horizon снова появится та же игра, и следить за ней надо дальше.
+static void returnAccepted(ReturnLogic *r, unsigned now) {
+    r->state = returnOpened;
     r->since = now;
 }
 
@@ -75,6 +82,10 @@ static ReturnAction returnStep(ReturnLogic *r, const ReturnInput *in, unsigned n
         }
         r->since = now;
         return returnOpen;
+    case returnOpened:
+        if (in->other || now - r->since >= returnOpenWait)
+            returnReset(r, 0);
+        break;
     default:
         break;
     }

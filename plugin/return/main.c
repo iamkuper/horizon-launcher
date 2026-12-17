@@ -204,9 +204,10 @@ static void menuPrepare(void) {
 static void menuStep(unsigned now, int app) {
     if (now - menu.statusAt >= 3000)
         menuSendStatus(now);
+    const int before = menu.flags;
     menu.flags = horizonMenuPoll(menu.locked);
-    if (menu.flags < 0)
-        menu.flags = 0;
+    if ((menu.flags ^ before) & horizonMenuOpen)
+        note("menu open", (menu.flags & horizonMenuOpen) != 0);
     if (menu.flags & horizonMenuFailed) {
         // Для этой игры PS снова открывает LiveArea.
         note("menu failed", horizonMenuError());
@@ -267,7 +268,7 @@ static int work(SceSize size, void *data) {
             const int closing = logic.state >= returnPlaying && !in.game;
             in.cancel = closing && skipHeld();
             const ReturnAction action = returnStep(&logic, &in, now);
-            if (cover && gamePid && gamePid != armed) {
+            if (cover && logic.state == returnPlaying && gamePid && gamePid != armed) {
                 note("cover", horizonCoverArm(gamePid, coverLimit));
                 // Перезапуск той же игры время не обнуляет.
                 if (!armed)
@@ -279,10 +280,12 @@ static int work(SceSize size, void *data) {
                 note("menu art", loaded);
                 menu.ready = loaded >= 0;
             }
-            if (menu.ready && gamePid)
+            if (menu.ready && gamePid && gamePid == armed) {
                 menuStep(now, gameApp);
-            else
+            } else {
                 menuUnlock();
+                menu.flags = 0;
+            }
             if (action == returnReadMark) {
                 if (readMark(game))
                     returnBegin(&logic, now);
@@ -293,10 +296,8 @@ static int work(SceSize size, void *data) {
                 if (logic.tries == 1 || result >= 0)
                     note("open Horizon", result);
                 // Черный экран уберет первый кадр Horizon.
-                if (result >= 0) {
-                    returnReset(&logic, 0);
-                    armed = 0;
-                }
+                if (result >= 0)
+                    returnAccepted(&logic, now);
             }
             // Возврата не будет: отмена, другое приложение или отказ системы.
             if (armed && logic.state == returnIdle) {
@@ -332,7 +333,7 @@ int module_start(SceSize size, const void *data) {
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     sceIoMkdir(FOLDER, 0777);
-    writeFile(LOG, "Horizon Return 2\n", SCE_O_TRUNC);
+    writeFile(LOG, "Horizon Return 3\n", SCE_O_TRUNC);
     writeFile(STARTING, "1", SCE_O_TRUNC);
     // Без защитного файла не работаем.
     if (!exists(STARTING))

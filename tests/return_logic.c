@@ -44,6 +44,23 @@ int main(void) {
         assert(step(0, 0, 0, 0) == returnOpen);
         assert(step(0, 1, 0, 0) == returnNothing && r.state == returnPlaying);
         assert(step(0, 0, 0, 0) == returnOpen);
+        // Игра перезапустила себя, хотя запрос на Horizon уже принят: следим дальше.
+        play();
+        assert(step(0, 0, 0, 0) == returnOpen);
+        returnAccepted(&r, now);
+        for (int i = 0; i < 80; i++)
+            assert(step(0, 0, 0, 0) == returnNothing && r.state == returnOpened);
+        assert(step(0, 1, 0, 0) == returnNothing && r.state == returnPlaying);
+        assert(step(0, 0, 0, 0) == returnOpen);
+        returnAccepted(&r, now);
+        assert(step(1, 0, 0, 0) == returnNothing && r.state == returnIdle && r.horizonSeen);
+        // Запрос принят, но Horizon не появился.
+        play();
+        step(0, 0, 0, 0);
+        returnAccepted(&r, now);
+        for (int i = 0; i < 301; i++)
+            assert(step(0, 0, 0, 0) == returnNothing);
+        assert(r.state == returnIdle);
         // Horizon открылся сам.
         play();
         assert(step(1, 0, 0, 0) == returnNothing && r.state == returnIdle);
