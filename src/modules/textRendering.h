@@ -69,9 +69,6 @@ static int glyph(uint32_t c) {
         return 159;
     if (c == 0x451)
         return 160;
-    // Точку-разделитель рисуем обычной точкой, поднятой в text().
-    if (c == 0x00b7)
-        return '.' - 32;
     if (c == 0x00ae)
         return 161;
     if (c == 0x2122)
@@ -96,6 +93,8 @@ static int glyph(uint32_t c) {
         return 171;
     if (c == 0x00bb)
         return 172;
+    if (c == 0x00b7)
+        return 173;
     return '?' - 32;
 }
 
@@ -213,7 +212,7 @@ static void text(int x, int y, const std::string &s, int size,
         uint32_t c = nextChar(p);
         int g = glyph(c);
         SDL_Rect src = {(g % 16) * 64, (g / 16) * 80 + (heavy ? 1120 : 0), 64, 80},
-                 dst = {x, c == 0x00b7 ? y - (size + 2) / 4 : y, scaleW, scaleH};
+                 dst = {x, y, scaleW, scaleH};
         SDL_RenderCopy(renderer, fontTex, &src, &dst);
         x += (int)std::round(FONT_ADV[g] * size / 58.f);
     }

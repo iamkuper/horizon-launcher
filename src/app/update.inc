@@ -637,6 +637,34 @@ if (storeOpen) {
     if (movement && !visible.empty())
         selected = std::max(0, std::min((int)visible.size() - 1, selected + movement));
 }
+// Отмена убирает карточки, поэтому забираем ее до определения выбранной карточки и расчета позиций:
+// по ним рисуется этот же кадр.
+bool deletionFinished = false;
+{
+    std::string removedId;
+    bool removed = false;
+    if (uninstaller.take(removedId, removed)) {
+        if (removed) {
+            updates.forget(removedId);
+            storeVersions.forget(removedId);
+            if (libAsync)
+                libLoader.request(library, effectiveCachePath, true);
+        }
+        deletionFinished = true;
+        announce(removed ? "Application deleted" : "Could not delete application");
+        redraw = true;
+    }
+}
+std::vector<UpdateJob> cancelledJobs;
+if (updates.takeCancelled(cancelledJobs)) {
+    for (const auto &job : cancelledJobs)
+        if (job.storeInstall)
+            removeStoreCard(job.id);
+    storageInfo = readStorageInfo();
+    if (!deletionFinished)
+        announce("Download cancelled");
+    redraw = true;
+}
 if (selected < 0)
     selected = 0;
 int current = visible.empty() ? -1 : visible[selected];
@@ -765,32 +793,6 @@ if (downloadsRestoreNotBefore && SDL_TICKS_PASSED(SDL_GetTicks(), downloadsResto
 }
 std::vector<std::pair<std::string, bool>> updateResults;
 // После успешной установки переносим иконку в кеш установленного приложения, очищаем временные файлы и обновляем сведения библиотеки.
-bool deletionFinished = false;
-{
-    std::string removedId;
-    bool removed = false;
-    if (uninstaller.take(removedId, removed)) {
-        if (removed) {
-            updates.forget(removedId);
-            storeVersions.forget(removedId);
-            if (libAsync)
-                libLoader.request(library, effectiveCachePath, true);
-        }
-        deletionFinished = true;
-        announce(removed ? "Application deleted" : "Could not delete application");
-        redraw = true;
-    }
-}
-std::vector<UpdateJob> cancelledJobs;
-if (updates.takeCancelled(cancelledJobs)) {
-    for (const auto &job : cancelledJobs)
-        if (job.storeInstall)
-            removeStoreCard(job.id);
-    storageInfo = readStorageInfo();
-    if (!deletionFinished)
-        announce("Download cancelled");
-    redraw = true;
-}
 if (updates.takeCompleted(updateResults)) {
     bool activityUpdated = false;
     for (const auto &result : updateResults) {
