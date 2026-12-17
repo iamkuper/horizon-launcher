@@ -12,3 +12,7 @@ HorizonCover:
       functions:
         - horizonCoverArm
         - horizonCoverOff
+        - horizonMenuLoad
+        - horizonMenuStatus
+        - horizonMenuPoll
+        - horizonMenuError

@@ -5,4 +5,17 @@
 int horizonCoverArm(int pid, int limitMs);
 // Сразу возвращает LiveArea и перестает следить.
 int horizonCoverOff(void);
+
+// Меню поверх игры, за которой следит horizonCoverArm. Формат картинок в menu.h.
+enum {
+    horizonMenuFront = 1,  // Игра на экране: выводила кадр недавно.
+    horizonMenuOpen = 2,   // Меню открыто, игра приостановлена.
+    horizonMenuClose = 4,  // Выбрано «Закрыть игру». Приходит один раз.
+    horizonMenuFailed = 8  // Открыть не удалось, причину вернет horizonMenuError. Один раз.
+};
+int horizonMenuLoad(const void *art, int size);
+int horizonMenuStatus(const void *status);
+// listen разрешает открывать меню коротким нажатием PS.
+int horizonMenuPoll(int listen);
+int horizonMenuError(void);
 #endif

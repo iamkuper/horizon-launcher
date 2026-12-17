@@ -1,0 +1,242 @@
+// Картинки меню поверх игры и их наложение на кадр. Без системных вызовов: Horizon готовит
+// картинки, модуль ядра рисует, а на Маке тот же код показывает ./menu_preview.sh.
+#ifndef HORIZON_MENU_H
+#define HORIZON_MENU_H
+#include <stdint.h>
+
+enum {
+    menuMagic = 0x314E4D48, // HMN1
+    menuWidth = 960,
+    menuHeight = 544,
+    menuArtLimit = 256 * 1024,
+    menuKeep = 38, // 15% яркости от 256: игра затемнена на 85%.
+    // Часть экрана, которая меняется при выборе пункта.
+    menuPanelX = 310, menuPanelY = 318, menuPanelW = 340, menuPanelH = 146,
+    menuPlacesLimit = 32
+};
+
+enum MenuSpriteId {
+    menuCover, menuTitle, menuPanelResume, menuPanelClose, menuHints, menuDownload,
+    menuPlayPrefix, menuPlayLess, menuPlayHours, menuPlayMinutes,
+    menuBattery, menuNoBattery, menuPlane, menuColon,
+    menuWifi,                         // 4 уровня сигнала.
+    menuDigitClock = menuWifi + 4,    // По 10 цифр.
+    menuDigitPlay = menuDigitClock + 10,
+    menuDigitBattery = menuDigitPlay + 10,
+    menuSpriteCount = menuDigitBattery + 10
+};
+
+enum { menuResume, menuClose };
+
+typedef struct {
+    int16_t x, y, w, h; // Место на экране 960x544; у цифр x не используется.
+    uint16_t advance;
+    uint16_t colored;   // 1: ARGB по 4 байта, 0: только прозрачность белого.
+    uint32_t offset;
+} MenuSprite;
+
+typedef struct {
+    uint32_t magic, size;
+    char game[12];
+    MenuSprite sprites[menuSpriteCount];
+} MenuArt;
+
+typedef struct {
+    int hour, minute, battery, wifi, plane, played; // wifi 0..4, played в минутах.
+} MenuStatus;
+
+typedef struct {
+    const MenuSprite *sprite;
+    int x, y;
+} MenuPlace;
+
+typedef struct {
+    MenuPlace items[menuPlacesLimit];
+    int count;
+} MenuPlaces;
+
+// Файл лежит на карте памяти, поэтому все смещения проверяем до первого обращения.
+static inline int menuArtValid(const MenuArt *art, uint32_t size) {
+    if (size < sizeof *art || size > menuArtLimit || art->magic != menuMagic || art->size != size)
+        return 0;
+    for (int i = 0; i < menuSpriteCount; i++) {
+        const MenuSprite *s = &art->sprites[i];
+        if (s->w < 0 || s->h < 0 || s->w > menuWidth || s->h > menuHeight || s->x < 0 || s->y < 0 ||
+            s->x > menuWidth || s->y > menuHeight || s->advance > menuWidth || s->colored > 1)
+            return 0;
+        const uint32_t bytes = (uint32_t)s->w * (uint32_t)s->h * (s->colored ? 4u : 1u);
+        if (s->offset > size || bytes > size - s->offset || (s->colored && s->offset % 4))
+            return 0;
+    }
+    return 1;
+}
+
+static inline void menuPut(MenuPlaces *p, const MenuArt *art, int id, int x) {
+    const MenuSprite *s = &art->sprites[id];
+    if (p->count >= menuPlacesLimit || !s->w || !s->h)
+        return;
+    MenuPlace *item = &p->items[p->count++];
+    item->sprite = s;
+    item->x = x;
+    item->y = s->y;
+}
+
+static inline int menuNumber(MenuPlaces *p, const MenuArt *art, int digits, int value, int width, int x) {
+    int parts[3], count = 0;
+    do {
+        parts[count++] = value % 10;
+        value /= 10;
+    } while (count < 3 && (value || count < width));
+    while (count--) {
+        if (p)
+            menuPut(p, art, digits + parts[count], x);
+        x += art->sprites[digits + parts[count]].advance;
+    }
+    return x;
+}
+
+static inline int menuPlayed(MenuPlaces *p, const MenuArt *art, int played, int x) {
+    const MenuSprite *s = art->sprites;
+    if (p)
+        menuPut(p, art, menuPlayPrefix, x);
+    x += s[menuPlayPrefix].advance;
+    if (!played) {
+        if (p)
+            menuPut(p, art, menuPlayLess, x);
+        return x + s[menuPlayLess].advance;
+    }
+    if (played >= 60) {
+        x = menuNumber(p, art, menuDigitPlay, played / 60, 1, x);
+        if (p)
+            menuPut(p, art, menuPlayHours, x);
+        x += s[menuPlayHours].advance;
+    }
+    if (played % 60 || played < 60) {
+        x = menuNumber(p, art, menuDigitPlay, played % 60, 1, x);
+        if (p)
+            menuPut(p, art, menuPlayMinutes, x);
+        x += s[menuPlayMinutes].advance;
+    }
+    return x;
+}
+
+static inline int menuClamp(int value, int low, int high) {
+    return value < low ? low : value > high ? high : value;
+}
+
+// Раскладывает все, кроме пунктов.
+static inline void menuLayout(MenuPlaces *p, const MenuArt *art, const MenuStatus *status) {
+    static const int plain[] = {menuCover, menuTitle, menuHints, menuDownload, menuBattery};
+    const MenuSprite *s = art->sprites;
+    p->count = 0;
+    for (unsigned i = 0; i < sizeof plain / sizeof *plain; i++)
+        menuPut(p, art, plain[i], s[plain[i]].x);
+    const int played = menuClamp(status->played, 0, 999 * 60);
+    menuPlayed(p, art, played, (menuWidth - menuPlayed(0, art, played, 0)) / 2);
+    // Заряд по центру значка шириной 44.
+    if (status->battery < 0) {
+        menuPut(p, art, menuNoBattery, s[menuNoBattery].x);
+    } else {
+        const int battery = menuClamp(status->battery, 0, 100);
+        menuNumber(p, art, menuDigitBattery, battery, 1,
+                   863 + (44 - menuNumber(0, art, menuDigitBattery, battery, 1, 0)) / 2);
+    }
+    const int hour = menuClamp(status->hour, 0, 23), minute = menuClamp(status->minute, 0, 59);
+    const int width = menuNumber(0, art, menuDigitClock, hour, 2, 0) + s[menuColon].advance +
+                      menuNumber(0, art, menuDigitClock, minute, 2, 0);
+    int x = menuNumber(p, art, menuDigitClock, hour, 2, 847 - width);
+    menuPut(p, art, menuColon, x);
+    menuNumber(p, art, menuDigitClock, minute, 2, x + s[menuColon].advance);
+    if (status->plane)
+        menuPut(p, art, menuPlane, s[menuPlane].x);
+    else if (status->wifi > 0)
+        menuPut(p, art, menuWifi + menuClamp(status->wifi, 1, 4) - 1, s[menuWifi].x);
+}
+
+static inline void menuPanel(MenuPlaces *p, const MenuArt *art, int selected) {
+    const int id = selected == menuClose ? menuPanelClose : menuPanelResume;
+    p->count = 0;
+    menuPut(p, art, id, art->sprites[id].x);
+}
+
+static inline void menuDim(uint32_t *row, int count) {
+    for (int i = 0; i < count; i++) {
+        const uint32_t c = row[i];
+        row[i] = 0xFF000000u | (((c & 0xFF00FFu) * menuKeep >> 8) & 0xFF00FFu) |
+                 (((c & 0xFF00u) * menuKeep >> 8) & 0xFF00u);
+    }
+}
+
+// Добавляет точку картинки с весом до 65536. Цвета сразу умножены на прозрачность.
+static inline void menuSample(const uint8_t *data, const MenuSprite *s, int x, int y, uint32_t weight,
+                       uint32_t *sum) {
+    if (!weight || x < 0 || y < 0 || x >= s->w || y >= s->h)
+        return;
+    if (s->colored) {
+        const uint32_t c = ((const uint32_t *)data)[y * s->w + x];
+        const uint32_t a = (c >> 24) * weight >> 8;
+        sum[0] += a;
+        sum[1] += (c >> 16 & 255) * a >> 8;
+        sum[2] += (c >> 8 & 255) * a >> 8;
+        sum[3] += (c & 255) * a >> 8;
+    } else {
+        const uint32_t a = data[y * s->w + x] * weight >> 8;
+        sum[0] += a;
+        sum[1] += 244 * a >> 8;
+        sum[2] += 249 * a >> 8;
+        sum[3] += 252 * a >> 8;
+    }
+}
+
+// Накладывает картинки на строку y кадра w x h. row начинается с точки x0, порядок байтов R, G, B, A.
+static inline void menuBlendRow(const MenuArt *art, const MenuPlaces *p, int w, int h, int y, int x0,
+                         int count, uint32_t *row) {
+    // Координаты в 1/256 точки экрана 960x544.
+    const int vy = (2 * y + 1) * menuHeight * 128 / h - 128;
+    for (int i = 0; i < p->count; i++) {
+        const MenuPlace *place = &p->items[i];
+        const MenuSprite *s = place->sprite;
+        const int v = vy - place->y * 256;
+        if (v <= -256 || v >= s->h * 256)
+            continue;
+        const uint8_t *data = (const uint8_t *)art + s->offset;
+        int from = (place->x - 1) * w / menuWidth - 1, to = (place->x + s->w + 1) * w / menuWidth + 2;
+        from = from < x0 ? x0 : from;
+        to = to > x0 + count ? x0 + count : to;
+        const int sy = v >> 8, fy = v & 255;
+        for (int x = from; x < to; x++) {
+            const int u = (2 * x + 1) * menuWidth * 128 / w - 128 - place->x * 256;
+            if (u <= -256 || u >= s->w * 256)
+                continue;
+            const int sx = u >> 8, fx = u & 255;
+            uint32_t sum[4] = {0, 0, 0, 0}; // Прозрачность до 65280, затем цвета.
+            menuSample(data, s, sx, sy, (uint32_t)((256 - fx) * (256 - fy)), sum);
+            menuSample(data, s, sx + 1, sy, (uint32_t)(fx * (256 - fy)), sum);
+            menuSample(data, s, sx, sy + 1, (uint32_t)((256 - fx) * fy), sum);
+            menuSample(data, s, sx + 1, sy + 1, (uint32_t)(fx * fy), sum);
+            if (!sum[0])
+                continue;
+            const uint32_t keep = 65280 - sum[0], c = row[x - x0];
+            const uint32_t r = (sum[1] * 256 + (c & 255) * keep) / 65280,
+                           g = (sum[2] * 256 + (c >> 8 & 255) * keep) / 65280,
+                           b = (sum[3] * 256 + (c >> 16 & 255) * keep) / 65280;
+            row[x - x0] = 0xFF000000u | (b > 255 ? 255 : b) << 16 | (g > 255 ? 255 : g) << 8 |
+                          (r > 255 ? 255 : r);
+        }
+    }
+}
+
+typedef struct {
+    int x, y, w, h;
+} MenuArea;
+
+// Место пунктов в кадре w x h.
+static inline MenuArea menuPanelArea(int w, int h) {
+    MenuArea a;
+    a.x = menuPanelX * w / menuWidth;
+    a.y = menuPanelY * h / menuHeight;
+    a.w = (menuPanelX + menuPanelW) * w / menuWidth - a.x;
+    a.h = (menuPanelY + menuPanelH) * h / menuHeight - a.y;
+    return a;
+}
+#endif

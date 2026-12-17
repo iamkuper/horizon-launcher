@@ -1,15 +1,19 @@
-// Horizon Cover: прячет LiveArea, пока Horizon открывается после игры.
+// Horizon Cover: прячет LiveArea, пока Horizon открывается после игры, и показывает меню поверх игры.
 // При загрузке ничего не делает. Перехват экрана ставится по первому запросу Horizon Return,
 // который к этому времени уже прошел свои проверки запуска.
+#include <psp2kern/ctrl.h>
 #include <psp2kern/display.h>
 #include <psp2kern/kernel/cpu.h>
 #include <psp2kern/kernel/modulemgr.h>
 #include <psp2kern/kernel/proc_event.h>
+#include <psp2kern/kernel/suspend.h>
+#include <psp2kern/kernel/sysclib.h>
 #include <psp2kern/kernel/sysmem.h>
 #include <psp2kern/kernel/threadmgr.h>
 #include <taihen.h>
 
 #include "cover.h"
+#include "menu.h"
 
 enum { maxLimitMs = 10000, appSettleUs = 500000 };
 
@@ -19,10 +23,221 @@ static volatile SceUID shell, game, gameGuid;
 static volatile int hidden;
 static volatile SceInt64 limitUs, until, appSince;
 
+// Меню. Память: картинки, запас под пунктами для перерисовки, одна строка кадра.
+enum {
+    backupSize = (menuPanelW + 2) * (menuPanelH + 2) * 4,
+    menuMemory = (menuArtLimit + backupSize + menuWidth * 4 + 0xFFF) & ~0xFFF,
+    pollUs = 16000, idleUs = 100000,
+    shortPressUs = 500000,   // Дольше: это системное быстрое меню.
+    frontUs = 1500000,       // Игра без новых кадров считается свернутой.
+    closeLimitUs = 3000000,
+    releaseLimitUs = 700000,
+    suspendStatus = 0x1C
+};
+// Функции SceProcessmgr: номера отличаются в прошивках до 3.60 и после.
+int module_get_export_func(SceUID pid, const char *module, uint32_t library, uint32_t nid,
+                           uintptr_t *function);
+static int (*suspendProcess)(SceUID pid, int status);
+static int (*resumeProcess)(SceUID pid);
+
+static SceUID menuBlock = -1, menuWorker = -1;
+static MenuArt *art;
+static uint32_t *backup, *line;
+static volatile int menuRunning, artReady, listening, menuOpen, closeChosen, menuFailed, menuErrorCode;
+static volatile SceUID suspended;
+static volatile SceInt64 frameAt, closingUntil;
+static MenuStatus status;
+static MenuPlaces places;
+static SceDisplayFrameBuf screen;
+static int selected;
+
+// Игра не должна остаться приостановленной, кто бы ни закрыл меню.
+static void resumeGame(void) {
+    const SceUID pid = __atomic_exchange_n(&suspended, 0, __ATOMIC_ACQ_REL);
+    if (pid > 0)
+        resumeProcess(pid);
+}
+
+static int copyRow(int y, int x, int count, int store) {
+    uint32_t *address = (uint32_t *)screen.base + (unsigned)y * screen.pitch + x;
+    return store ? ksceKernelCopyToUserProc(suspended, address, line, count * 4)
+                 : ksceKernelCopyFromUserProc(suspended, line, address, count * 4);
+}
+
+static int drawPanel(void) {
+    const MenuArea area = menuPanelArea(screen.width, screen.height);
+    MenuPlaces panel;
+    menuPanel(&panel, art, selected);
+    for (int y = 0; y < area.h; y++) {
+        memcpy(line, backup + y * area.w, area.w * 4);
+        menuBlendRow(art, &panel, screen.width, screen.height, area.y + y, area.x, area.w, line);
+        const int result = copyRow(area.y + y, area.x, area.w, 1);
+        if (result < 0)
+            return result;
+    }
+    return 0;
+}
+
+// Рисует прямо в последний кадр игры: после продолжения она сама выведет новый.
+static int drawMenu(void) {
+    SceDisplayFrameBufInfo info;
+    memset(&info, 0, sizeof info);
+    info.size = sizeof info;
+    int result = ksceDisplayGetProcFrameBufInternal(suspended, 0, 0, &info);
+    if (result < 0)
+        return result;
+    screen = info.framebuf;
+    if (!screen.base)
+        return -2;
+    if (screen.pixelformat != SCE_DISPLAY_PIXELFORMAT_A8B8G8R8)
+        return -0x1000 - (int)(screen.pixelformat >> 24);
+    if (screen.width < 320 || screen.height < 180 || screen.width > menuWidth ||
+        screen.height > menuHeight || screen.pitch < screen.width || screen.pitch > 4096)
+        return -3;
+    const MenuArea area = menuPanelArea(screen.width, screen.height);
+    if (area.w * area.h * 4 > backupSize)
+        return -4;
+    menuLayout(&places, art, &status);
+    for (int y = 0; y < (int)screen.height; y++) {
+        if ((result = copyRow(y, 0, screen.width, 0)) < 0)
+            return result;
+        menuDim(line, screen.width);
+        menuBlendRow(art, &places, screen.width, screen.height, y, 0, screen.width, line);
+        if (y >= area.y && y < area.y + area.h)
+            memcpy(backup + (y - area.y) * area.w, line + area.x, area.w * 4);
+        if ((result = copyRow(y, 0, screen.width, 1)) < 0)
+            return result;
+    }
+    selected = menuResume;
+    return drawPanel();
+}
+
+static void openMenu(void) {
+    const SceUID pid = gameGuid ? gameGuid : game;
+    int result = -1;
+    if (pid > 0 && (result = suspendProcess(pid, suspendStatus)) >= 0) {
+        suspended = pid;
+        menuOpen = 1;
+        // Ждем, пока на экран выйдет последний готовый кадр.
+        ksceKernelDelayThread(40000);
+        if ((result = drawMenu()) >= 0)
+            return;
+        menuOpen = 0;
+        resumeGame();
+    }
+    menuErrorCode = result;
+    menuFailed = 1;
+    listening = 0;
+}
+
+static uint32_t buttonsNow(void) {
+    SceCtrlData pad;
+    memset(&pad, 0, sizeof pad);
+    return ksceCtrlPeekBufferPositive(0, &pad, 1) > 0 ? pad.buttons : 0;
+}
+
+static void leaveMenu(int close) {
+    // Нажатие в меню не должно попасть в игру.
+    const SceInt64 from = ksceKernelGetSystemTimeWide();
+    while (menuOpen && !(buttonsNow() & SCE_CTRL_POWER) &&
+           (buttonsNow() & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_PSBUTTON)) &&
+           ksceKernelGetSystemTimeWide() - from < releaseLimitUs)
+        ksceKernelDelayThread(pollUs);
+    if (close && menuOpen) {
+        // Пока игра закрывается, меню остается на экране.
+        closingUntil = ksceKernelGetSystemTimeWide() + closeLimitUs;
+        closeChosen = 1;
+    }
+    menuOpen = 0;
+    resumeGame();
+}
+
+static int menuWork(SceSize size, void *data) {
+    (void)size;
+    (void)data;
+    uint32_t last = ~0u;
+    SceInt64 pressedAt = 0, tickAt = 0;
+    while (menuRunning) {
+        ksceKernelDelayThread(listening || menuOpen ? pollUs : idleUs);
+        if (!listening && !menuOpen) {
+            last = ~0u;
+            pressedAt = 0;
+            continue;
+        }
+        const uint32_t now = buttonsNow(), pressed = now & ~last;
+        const SceInt64 time = ksceKernelGetSystemTimeWide();
+        const int released = (last & ~now & SCE_CTRL_PSBUTTON) != 0;
+        last = now;
+        if (!menuOpen) {
+            if (pressed & SCE_CTRL_PSBUTTON)
+                pressedAt = time;
+            if (released && pressedAt) {
+                const int brief = time - pressedAt < shortPressUs;
+                pressedAt = 0;
+                if (brief && artReady && time - frameAt < frontUs)
+                    openMenu();
+            }
+            continue;
+        }
+        // Приостановленная игра не должна встретить автоматический сон.
+        if (time - tickAt > 1000000) {
+            tickAt = time;
+            ksceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
+        }
+        if (pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) {
+            selected = selected == menuClose ? menuResume : menuClose;
+            if (drawPanel() < 0)
+                leaveMenu(0);
+        } else if (pressed & SCE_CTRL_CROSS) {
+            leaveMenu(selected == menuClose);
+        } else if ((pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_PSBUTTON)) || (now & SCE_CTRL_POWER)) {
+            leaveMenu(0);
+        }
+    }
+    menuOpen = 0;
+    resumeGame();
+    return 0;
+}
+
+static int processFunction(uint32_t newNid, uint32_t oldNid, void *target) {
+    uintptr_t address = 0;
+    if (module_get_export_func(KERNEL_PID, "SceProcessmgr", 0xEB1F8EF7, newNid, &address) < 0 &&
+        module_get_export_func(KERNEL_PID, "SceProcessmgr", 0x7A69DE86, oldNid, &address) < 0)
+        return 0;
+    *(uintptr_t *)target = address;
+    return address != 0;
+}
+
+static void installMenu(void) {
+    if (menuWorker >= 0 || !processFunction(0x93B8E785, 0x6AECE4CD, &suspendProcess) ||
+        !processFunction(0x6894499C, 0x080CDC59, &resumeProcess))
+        return;
+    void *memory = NULL;
+    menuBlock = ksceKernelAllocMemBlock("horizon_menu", SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_RW,
+                                        menuMemory, NULL);
+    if (menuBlock < 0 || ksceKernelGetMemBlockBase(menuBlock, &memory) < 0)
+        return;
+    art = memory;
+    backup = (uint32_t *)((char *)memory + menuArtLimit);
+    line = (uint32_t *)((char *)backup + backupSize);
+    menuRunning = 1;
+    menuWorker = ksceKernelCreateThread("horizon_menu", menuWork, 0x3C, 0x2000, 0, 0, NULL);
+    if (menuWorker >= 0 && ksceKernelStartThread(menuWorker, 0, NULL) < 0) {
+        ksceKernelDeleteThread(menuWorker);
+        menuWorker = -1;
+    }
+}
+
 static int hookFrame(int head, int index, const SceDisplayFrameBuf *frame, int sync) {
+    const SceUID pid = ksceKernelGetProcessId();
+    const SceInt64 now = ksceKernelGetSystemTimeWide();
+    if (index == 0 && pid > 0 && (pid == game || pid == gameGuid)) {
+        if (now < closingUntil)
+            return 0;
+        if (frame)
+            frameAt = now;
+    }
     if (hidden) {
-        const SceUID pid = ksceKernelGetProcessId();
-        const SceInt64 now = ksceKernelGetSystemTimeWide();
         if (now >= until) {
             hidden = 0;
         } else if (pid == shell) {
@@ -47,6 +262,9 @@ static int gameClosed(SceUID pid, SceProcEventInvokeParam1 *event, int unknown) 
     (void)event;
     (void)unknown;
     if (pid > 0 && (pid == game || pid == gameGuid)) {
+        menuOpen = listening = 0;
+        suspended = 0;
+        closingUntil = 0;
         appSince = 0;
         until = ksceKernelGetSystemTimeWide() + limitUs;
         hidden = 1;
@@ -64,10 +282,15 @@ static int install(SceSize size, void *data) {
                                                0x16466675, hookFrame);
     if (frameHook >= 0)
         eventHandler = ksceKernelRegisterProcEventHandler("horizon_cover", &events, 0);
+    installMenu();
     return 0;
 }
 
 static void clear(void) {
+    menuOpen = listening = artReady = 0;
+    closeChosen = menuFailed = 0;
+    closingUntil = frameAt = 0;
+    resumeGame();
     game = gameGuid = 0;
     hidden = 0;
 }
@@ -112,6 +335,60 @@ int horizonCoverOff(void) {
     return result;
 }
 
+int horizonMenuLoad(const void *source, int size) {
+    int state, result = -1;
+    ENTER_SYSCALL(state);
+    if (shell && ksceKernelGetProcessId() == shell && menuWorker >= 0 && !listening && !menuOpen &&
+        size >= (int)sizeof *art && size <= menuArtLimit) {
+        artReady = 0;
+        result = ksceKernelCopyFromUser(art, source, size);
+        if (result >= 0) {
+            artReady = menuArtValid(art, size);
+            result = artReady ? 0 : -5;
+        }
+    }
+    EXIT_SYSCALL(state);
+    return result;
+}
+
+int horizonMenuStatus(const void *source) {
+    int state, result = -1;
+    ENTER_SYSCALL(state);
+    if (shell && ksceKernelGetProcessId() == shell) {
+        MenuStatus next;
+        result = ksceKernelCopyFromUser(&next, source, sizeof next);
+        if (result >= 0)
+            status = next;
+    }
+    EXIT_SYSCALL(state);
+    return result;
+}
+
+int horizonMenuPoll(int listen) {
+    int state, result = 0;
+    ENTER_SYSCALL(state);
+    if (shell && ksceKernelGetProcessId() == shell && artReady) {
+        if (menuFailed) {
+            menuFailed = 0;
+            listen = 0;
+            result |= horizonMenuFailed;
+        }
+        listening = listen != 0;
+        if (ksceKernelGetSystemTimeWide() - frameAt < frontUs)
+            result |= horizonMenuFront;
+        if (menuOpen)
+            result |= horizonMenuOpen;
+        if (__atomic_exchange_n(&closeChosen, 0, __ATOMIC_ACQ_REL))
+            result |= horizonMenuClose;
+    }
+    EXIT_SYSCALL(state);
+    return result;
+}
+
+int horizonMenuError(void) {
+    return menuErrorCode;
+}
+
 void _start() __attribute__((weak, alias("module_start")));
 int module_start(SceSize size, const void *data) {
     (void)size;
@@ -123,6 +400,13 @@ int module_stop(SceSize size, const void *data) {
     (void)size;
     (void)data;
     clear();
+    if (menuWorker >= 0) {
+        menuRunning = 0;
+        ksceKernelWaitThreadEnd(menuWorker, NULL, NULL);
+        ksceKernelDeleteThread(menuWorker);
+    }
+    if (menuBlock >= 0)
+        ksceKernelFreeMemBlock(menuBlock);
     if (eventHandler >= 0)
         ksceKernelUnregisterProcEventHandler(eventHandler);
     if (frameHook >= 0)

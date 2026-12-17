@@ -380,6 +380,7 @@ if (!font) {
 startupLog.mark("font.texture.upload.begin");
 fontTex = SDL_CreateTextureFromSurface(renderer, font);
 SDL_FreeSurface(font);
+GameMenu::keepFont(fontPixels, fontW, fontH);
 stbi_image_free(fontPixels);
 if (!fontTex) {
     fprintf(stderr, "font texture: %s\n", SDL_GetError());

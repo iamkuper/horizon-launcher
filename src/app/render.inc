@@ -1043,34 +1043,53 @@ if (!shot) {
         SDL_Delay(frameLimit - since);
 }
 // Передаем готовый кадр SDL. На Vita это также дает системной клавиатуре возможность обновить свой интерфейс.
+#ifndef __vita__
 if (!menuBackdrop.empty()) {
-    // Проверка вида меню на Mac: вместо игры показываем сохраненный кадр.
-    static SDL_Texture *game = nullptr, *cover = nullptr;
-    auto app = std::find_if(apps.begin(), apps.end(),
-                            [&](const App &value) { return value.id == menuGame; });
-    if (!game) {
-        auto load = [](SDL_Surface *surface) {
-            SDL_Texture *texture =
-                surface ? SDL_CreateTextureFromSurface(renderer, surface) : nullptr;
-            SDL_FreeSurface(surface);
-            return texture;
-        };
-        game = load(SDL_LoadBMP(menuBackdrop.c_str()));
-        if (app != apps.end())
-            cover = load(GameMenu::roundedCover(decodeCoverSurface(*app)));
+    // Проверка меню на Mac: рисует тот же код, что и модуль ядра на приставке.
+    static std::vector<uint8_t> art;
+    static SDL_Surface *game = nullptr;
+    static SDL_Texture *screen = nullptr;
+    if (!screen) {
+        auto app = std::find_if(apps.begin(), apps.end(),
+                                [&](const App &value) { return value.id == menuGame; });
+        art = GameMenu::build(menuGame, app == apps.end() ? menuGame : displayAppTitle(*app),
+                              app == apps.end() ? nullptr : decodeCoverSurface(*app),
+                              menuDownload ? GameMenu::Download{"Need for Speed: Most Wanted",
+                                                                734003200u, 1748000000u,
+                                                                2.4 * 1024 * 1024}
+                                           : GameMenu::Download{});
+        if (SDL_Surface *loaded = SDL_LoadBMP(menuBackdrop.c_str())) {
+            game = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_ABGR8888, 0);
+            SDL_FreeSurface(loaded);
+        }
+        if (art.empty() || !game) {
+            fprintf(stderr, "menu preview: cannot prepare\n");
+            resultCode = 2;
+            break;
+        }
+        screen = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING,
+                                   game->w, game->h);
     }
-    SDL_RenderCopy(renderer, game, nullptr, nullptr);
+    const MenuArt *menu = (const MenuArt *)art.data();
+    const time_t clock = time(nullptr);
+    const struct tm *local = localtime(&clock);
     // На Mac нет данных о Wi-Fi, поэтому показываем пример сигнала.
-    DeviceStatus sample = deviceStatus;
-    sample.airplaneMode = false;
-    sample.network = 1;
-    sample.wifiPercent = 75;
-    GameMenu::draw(app == apps.end() ? menuGame : displayAppTitle(*app), cover, menuItem, 85 * 60,
-                    sample,
-                    menuDownload ? GameMenu::Download{"Need for Speed: Most Wanted", 734003200u,
-                                                      1748000000u, 2.4 * 1024 * 1024}
-                                 : GameMenu::Download{});
+    const MenuStatus status{local->tm_hour, local->tm_min, deviceStatus.battery, 3, 0, 85};
+    MenuPlaces places, panel;
+    menuLayout(&places, menu, &status);
+    menuPanel(&panel, menu, menuItem);
+    std::vector<uint32_t> pixels((size_t)(game->w * game->h));
+    for (int y = 0; y < game->h; ++y) {
+        uint32_t *row = &pixels[(size_t)(y * game->w)];
+        std::memcpy(row, (uint8_t *)game->pixels + y * game->pitch, (size_t)game->w * 4);
+        menuDim(row, game->w);
+        menuBlendRow(menu, &places, game->w, game->h, y, 0, game->w, row);
+        menuBlendRow(menu, &panel, game->w, game->h, y, 0, game->w, row);
+    }
+    SDL_UpdateTexture(screen, nullptr, pixels.data(), game->w * 4);
+    SDL_RenderCopy(renderer, screen, nullptr, nullptr);
 }
+#endif
 const auto perfPresentStart = perfTrace.stamp();
 SDL_RenderPresent(renderer);
 const auto perfPresentEnd = perfTrace.stamp();

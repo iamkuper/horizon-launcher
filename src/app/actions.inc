@@ -154,6 +154,19 @@ auto launchApp = [&](int index) {
         std::fputs(a.id.c_str(), f);
         std::fclose(f);
     }
+    // Картинки меню поверх игры. У Adrenaline по кнопке PS свое меню.
+    const char *menuArtPath = "ux0:data/Horizon/menu.bin";
+    std::remove(menuArtPath);
+    if (a.id != "PSPEMUCFW") {
+        const std::vector<uint8_t> art =
+            GameMenu::build(a.id, displayAppTitle(a), decodeCoverSurface(a), {});
+        if (FILE *f = art.empty() ? nullptr : std::fopen(menuArtPath, "wb")) {
+            const bool written = std::fwrite(art.data(), 1, art.size(), f) == art.size();
+            if (std::fclose(f) != 0 || !written)
+                std::remove(menuArtPath);
+        }
+    }
+    traceAppTransition("launch.menu.ready", a.id.c_str());
     int result = requestAppLaunch(a.id);
     if (result < 0) {
         std::remove(returnMark);

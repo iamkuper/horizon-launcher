@@ -1,6 +1,6 @@
-// Horizon Return: открывает Horizon после закрытия игры, запущенной из него.
-// Работает в системной оболочке, поэтому не ставит перехватов, а только опрашивает
-// список запущенных приложений. SELECT при включении приставки отключает плагин до перезагрузки.
+// Horizon Return: открывает Horizon после закрытия игры, запущенной из него, и ведет меню
+// поверх такой игры. Работает в системной оболочке, поэтому не ставит перехватов, а только
+// опрашивает список запущенных приложений. SELECT при включении приставки отключает плагин до перезагрузки.
 #include <psp2/appmgr.h>
 #include <psp2/ctrl.h>
 #include <psp2/io/fcntl.h>
@@ -8,14 +8,23 @@
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/net/netctl.h>
+#include <psp2/power.h>
+#include <psp2/registrymgr.h>
+#include <psp2/rtc.h>
+#include <psp2/shellutil.h>
 #include <psp2/vshbridge.h>
+#include <taihen.h>
 
 #include "../cover/cover.h"
+#include "../cover/menu.h"
 #include "logic.h"
 
 #define FOLDER "ux0:data/Horizon"
 #define MARK FOLDER "/return.txt"           // Title ID игры, пишет Horizon.
+#define MENU FOLDER "/menu.bin"             // Картинки меню, пишет Horizon.
 #define OFF FOLDER "/return.off"            // Файл отключает плагин.
 #define STARTING FOLDER "/return.starting"  // Есть, пока запуск не признан удачным.
 #define LOG FOLDER "/return.log"
@@ -73,7 +82,7 @@ static int readMark(char *game) {
 }
 
 // Возвращает 0, если система не отдала список: тогда решений не принимаем.
-static int look(const char *game, ReturnInput *in, SceUID *gamePid) {
+static int look(const char *game, ReturnInput *in, SceUID *gamePid, int *gameApp) {
     SceInt32 ids[16];
     sceClibMemset(in, 0, sizeof *in);
     *gamePid = 0;
@@ -95,8 +104,8 @@ static int look(const char *game, ReturnInput *in, SceUID *gamePid) {
         else if (game[0] && !sceClibStrncmp(name, game, 10)) {
             in->game = 1;
             *gamePid = pid;
-        }
-        else if (sceClibStrncmp(name, "NPXS", 4))
+            *gameApp = ids[i];
+        } else if (sceClibStrncmp(name, "NPXS", 4))
             in->other = 1;
     }
     return 1;
@@ -106,6 +115,118 @@ static int look(const char *game, ReturnInput *in, SceUID *gamePid) {
 static int coverLoaded(void) {
     int buffer[2] = {0, 0};
     return _vshKernelSearchModuleByName("HorizonCover", buffer) >= 0;
+}
+
+// Меню поверх игры. Пока оно доступно, короткое нажатие PS не открывает LiveArea.
+static struct {
+    int ready, locked, flags;
+    unsigned startedAt, statusAt;
+    int (*lock)(SceShellUtilLockType), (*unlock)(SceShellUtilLockType);
+    int (*netState)(int *), (*netInfo)(int, SceNetCtlInfo *);
+} menu;
+
+static void menuUnlock(void) {
+    if (!menu.locked)
+        return;
+    horizonMenuPoll(0);
+    const int result = menu.unlock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN_2);
+    if (result < 0)
+        note("PS unlock", result);
+    menu.locked = 0;
+}
+
+static void menuSendStatus(unsigned now) {
+    MenuStatus status;
+    SceDateTime clock;
+    sceClibMemset(&status, 0, sizeof status);
+    sceClibMemset(&clock, 0, sizeof clock);
+    if (sceRtcGetCurrentClockLocalTime(&clock) >= 0) {
+        status.hour = clock.hour;
+        status.minute = clock.minute;
+    }
+    status.battery = scePowerGetBatteryLifePercent();
+    status.played = (now - menu.startedAt) / 60000;
+    int plane = 0, state = 0;
+    if (sceRegMgrGetKeyInt("/CONFIG/SYSTEM", "flight_mode", &plane) >= 0)
+        status.plane = plane != 0;
+    if (menu.netState && menu.netInfo && menu.netState(&state) >= 0 &&
+        state == SCE_NETCTL_STATE_CONNECTED) {
+        SceNetCtlInfo info;
+        sceClibMemset(&info, 0, sizeof info);
+        if (menu.netInfo(SCE_NETCTL_INFO_GET_RSSI_PERCENTAGE, &info) >= 0 &&
+            info.rssi_percentage <= 100)
+            status.wifi = info.rssi_percentage ? (info.rssi_percentage + 24) / 25 : 1;
+    }
+    horizonMenuStatus(&status);
+    menu.statusAt = now;
+}
+
+// Передает картинки ядру. Без файла, для чужой игры или при отказе меню просто не будет.
+static int menuLoad(const char *game) {
+    void *memory = NULL;
+    int result = -1;
+    if (!menu.lock || !menu.unlock)
+        return -1;
+    SceUID fd = sceIoOpen(MENU, SCE_O_RDONLY, 0);
+    if (fd < 0)
+        return fd;
+    SceUID block = sceKernelAllocMemBlock("horizon_menu", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW,
+                                          menuArtLimit, NULL);
+    if (block >= 0 && sceKernelGetMemBlockBase(block, &memory) >= 0) {
+        int size = 0, part;
+        while (size < menuArtLimit &&
+               (part = sceIoRead(fd, (char *)memory + size, menuArtLimit - size)) > 0)
+            size += part;
+        const MenuArt *art = memory;
+        if (menuArtValid(art, size) && !sceClibStrncmp(art->game, game, 10))
+            result = horizonMenuLoad(memory, size);
+    } else if (block < 0) {
+        result = block;
+    }
+    if (block >= 0)
+        sceKernelFreeMemBlock(block);
+    sceIoClose(fd);
+    return result;
+}
+
+static void menuPrepare(void) {
+    int (*init)(int) = NULL;
+    taiGetModuleExportFunc("SceShellSvc", 0xD2B1C8AE, 0xE8AD11EC, (uintptr_t *)&init);
+    taiGetModuleExportFunc("SceShellSvc", 0xD2B1C8AE, 0xA9537233, (uintptr_t *)&menu.lock);
+    taiGetModuleExportFunc("SceShellSvc", 0xD2B1C8AE, 0x21A6CF54, (uintptr_t *)&menu.unlock);
+    taiGetModuleExportFunc("SceLibNetCtl", 0xC6083AE1, 0x6D26AC68, (uintptr_t *)&menu.netState);
+    taiGetModuleExportFunc("SceLibNetCtl", 0xC6083AE1, 0xB26D07F3, (uintptr_t *)&menu.netInfo);
+    if (init)
+        init(0); // Повторный вызов возвращает ошибку, это нормально.
+    note("PS lock found", menu.lock && menu.unlock);
+}
+
+static void menuStep(unsigned now, int app) {
+    if (now - menu.statusAt >= 3000)
+        menuSendStatus(now);
+    menu.flags = horizonMenuPoll(menu.locked);
+    if (menu.flags < 0)
+        menu.flags = 0;
+    if (menu.flags & horizonMenuFailed) {
+        // Для этой игры PS снова открывает LiveArea.
+        note("menu failed", horizonMenuError());
+        menuUnlock();
+        menu.ready = 0;
+        return;
+    }
+    if (menu.flags & horizonMenuClose)
+        note("close game", sceAppMgrDestroyAppByAppId(app));
+    const int wanted = menu.flags & (horizonMenuFront | horizonMenuOpen);
+    if (wanted && !menu.locked) {
+        const int result = menu.lock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN_2);
+        note("PS lock", result);
+        if (result >= 0)
+            menu.locked = 1;
+        else
+            menu.ready = 0;
+    } else if (!wanted) {
+        menuUnlock();
+    }
 }
 
 static int work(SceSize size, void *data) {
@@ -130,6 +251,8 @@ static int work(SceSize size, void *data) {
     int stable = 0;
     const int cover = coverLoaded();
     note("cover module", cover);
+    if (cover)
+        menuPrepare();
     SceUID armed = 0;
     while (running) {
         const unsigned now = ticks();
@@ -139,14 +262,27 @@ static int work(SceSize size, void *data) {
         }
         ReturnInput in;
         SceUID gamePid;
-        if (look(game, &in, &gamePid)) {
+        int gameApp = 0;
+        if (look(game, &in, &gamePid, &gameApp)) {
             const int closing = logic.state >= returnPlaying && !in.game;
             in.cancel = closing && skipHeld();
             const ReturnAction action = returnStep(&logic, &in, now);
             if (cover && gamePid && gamePid != armed) {
                 note("cover", horizonCoverArm(gamePid, coverLimit));
+                // Перезапуск той же игры время не обнуляет.
+                if (!armed)
+                    menu.startedAt = now;
                 armed = gamePid;
+                menuUnlock();
+                menuSendStatus(now);
+                const int loaded = menuLoad(game);
+                note("menu art", loaded);
+                menu.ready = loaded >= 0;
             }
+            if (menu.ready && gamePid)
+                menuStep(now, gameApp);
+            else
+                menuUnlock();
             if (action == returnReadMark) {
                 if (readMark(game))
                     returnBegin(&logic, now);
@@ -169,8 +305,11 @@ static int work(SceSize size, void *data) {
                 armed = 0;
             }
         }
-        sceKernelDelayThread(logic.state >= returnPlaying ? 100 * 1000 : 500 * 1000);
+        sceKernelDelayThread(menu.flags & horizonMenuOpen   ? 40 * 1000
+                             : logic.state >= returnPlaying ? 100 * 1000
+                                                            : 500 * 1000);
     }
+    menuUnlock();
     if (armed)
         horizonCoverOff();
     // Штатная выгрузка не считается неудачным запуском.
@@ -193,7 +332,7 @@ int module_start(SceSize size, const void *data) {
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     sceIoMkdir(FOLDER, 0777);
-    writeFile(LOG, "Horizon Return 1\n", SCE_O_TRUNC);
+    writeFile(LOG, "Horizon Return 2\n", SCE_O_TRUNC);
     writeFile(STARTING, "1", SCE_O_TRUNC);
     // Без защитного файла не работаем.
     if (!exists(STARTING))
