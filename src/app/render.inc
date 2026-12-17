@@ -1043,6 +1043,25 @@ if (!shot) {
         SDL_Delay(frameLimit - since);
 }
 // Передаем готовый кадр SDL. На Vita это также дает системной клавиатуре возможность обновить свой интерфейс.
+if (!menuBackdrop.empty()) {
+    // Проверка вида меню на Mac: вместо игры показываем сохраненный кадр.
+    static SDL_Texture *game = nullptr, *cover = nullptr;
+    auto app = std::find_if(apps.begin(), apps.end(),
+                            [&](const App &value) { return value.id == menuGame; });
+    if (!game) {
+        auto load = [](SDL_Surface *surface) {
+            SDL_Texture *texture =
+                surface ? SDL_CreateTextureFromSurface(renderer, surface) : nullptr;
+            SDL_FreeSurface(surface);
+            return texture;
+        };
+        game = load(SDL_LoadBMP(menuBackdrop.c_str()));
+        if (app != apps.end())
+            cover = load(decodeCoverSurface(*app));
+    }
+    SDL_RenderCopy(renderer, game, nullptr, nullptr);
+    GameMenu::draw(app == apps.end() ? menuGame : displayAppTitle(*app), cover, menuItem);
+}
 const auto perfPresentStart = perfTrace.stamp();
 SDL_RenderPresent(renderer);
 const auto perfPresentEnd = perfTrace.stamp();

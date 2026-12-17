@@ -110,6 +110,7 @@ extern "C" {
 #include "modules/qrCode.h"
 #include "modules/webTransfer.h"
 #include "modules/coverRendering.h"
+#include "modules/gameMenu.h"
 #include "modules/activity.h"
 #include "modules/settings.h"
 #include "modules/power.h"

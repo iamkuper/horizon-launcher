@@ -11,6 +11,8 @@ bool shot = false, listOnly = false, classifyOnly = false, listDetails = false,
      testIdle = false, testDim = false, testCharge = false, testWake = false, testLaunch = false,
      testHistory = false, testRate = false, transferPreview = false, testSettings = false,
      testLanguage = false;
+std::string menuBackdrop, menuGame;
+int menuItem = 0;
 std::string shotPath, library, categoriesOverride, historyOverride, settingsOverride;
 int maxFrames = 0;
 // Аргументы командной строки используются для локального тестирования, снимков и проверки библиотеки. На Vita обычный запуск не требует аргументов.
@@ -66,7 +68,12 @@ for (int i = 1; i < argc; i++) {
         testHistory = true;
     else if (a == "--test-rate")
         testRate = true;
-    else if (a == "--transfer-preview")
+    else if (a == "--menu-preview" && i + 3 < argc) {
+        // Кадр игры BMP, Title ID и выбранный пункт.
+        menuBackdrop = argv[++i];
+        menuGame = argv[++i];
+        menuItem = std::atoi(argv[++i]);
+    } else if (a == "--transfer-preview")
         transferPreview = true;
     else if (a == "--test-settings")
         testSettings = true;
