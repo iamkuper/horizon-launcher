@@ -30,7 +30,7 @@ enum {
     pollUs = 16000, idleUs = 100000,
     shortPressUs = 500000,   // Дольше: это системное быстрое меню.
     frontUs = 1500000,       // Игра без новых кадров считается свернутой.
-    closeLimitUs = 3000000,
+    closeLimitUs = 5000000,
     releaseLimitUs = 700000,
     suspendStatus = 0x1C
 };
@@ -144,7 +144,7 @@ static void leaveMenu(int close) {
            ksceKernelGetSystemTimeWide() - from < releaseLimitUs)
         ksceKernelDelayThread(pollUs);
     if (close && menuOpen) {
-        // Пока игра закрывается, меню остается на экране.
+        // Пока игра закрывается, вместо ее кадров черный экран.
         closingUntil = ksceKernelGetSystemTimeWide() + closeLimitUs;
         closeChosen = 1;
     }
@@ -232,8 +232,10 @@ static int hookFrame(int head, int index, const SceDisplayFrameBuf *frame, int s
     const SceUID pid = ksceKernelGetProcessId();
     const SceInt64 now = ksceKernelGetSystemTimeWide();
     if (index == 0 && pid > 0 && (pid == game || pid == gameGuid)) {
+        // Игра закрывается. Если оставить на экране меню, игра нарисует следующий кадр прямо
+        // поверх него: это один из ее буферов. Поэтому вместо кадра выводим черный экран.
         if (now < closingUntil)
-            return 0;
+            frame = NULL;
         if (frame)
             frameAt = now;
     }
