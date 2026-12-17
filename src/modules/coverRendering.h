@@ -500,10 +500,76 @@ static SDL_Surface *loadPngMemoryRgb565(const std::vector<uint8_t> &png, int tar
 }
 
 // Выбирает доступный источник обложки и декодирует его.
+// Папка с картинками пользователя: <Title ID>.png или .jpg.
+// Лежит отдельно от данных Horizon, чтобы полный сброс ее не удалял.
+#ifdef __vita__
+static const char *const userCoversDirectory = "ux0:data/HorizonCovers";
+#else
+static const char *const userCoversDirectory = "my_covers";
+#endif
+// Возвращает путь к картинке пользователя или пустую строку.
+// Размер и дата файла в stamp показывают, что картинку заменили.
+static std::string customCoverPath(const App &app, std::string *stamp = nullptr) {
+    const std::string &id = app.isVpk ? app.packageTitleId : app.id;
+    if (id.empty())
+        return "";
+    for (const char *ext : {".png", ".jpg", ".jpeg"}) {
+        const std::string path = std::string(userCoversDirectory) + "/" + id + ext;
+#ifdef __vita__
+        SceIoStat st{};
+        if (sceIoGetstat(path.c_str(), &st) < 0 || SCE_S_ISDIR(st.st_mode))
+            continue;
+        const SceDateTime &t = st.st_mtime;
+        char date[48];
+        std::snprintf(date, sizeof date, "%d-%d-%d-%d-%d-%d", t.year, t.month, t.day, t.hour,
+                      t.minute, t.second);
+        const std::string changed = date;
+#else
+        struct stat st{};
+        if (stat(path.c_str(), &st) != 0 || S_ISDIR(st.st_mode))
+            continue;
+        const std::string changed = std::to_string((long long)st.st_mtime);
+#endif
+        if (stamp)
+            *stamp = std::string(ext) + " " + std::to_string((long long)st.st_size) + " " + changed;
+        return path;
+    }
+    return "";
+}
+static SDL_Surface *storeIconSurface(std::vector<Uint8> &rgba, int size, const std::string &titleId);
+// Загружает картинку пользователя: обрезает до квадрата по центру и уменьшает.
+// Готовый результат хранится в кеше, чтобы не разбирать большой файл при каждом показе.
+static SDL_Surface *loadCustomCover(const App &app) {
+    std::string stamp;
+    const std::string path = customCoverPath(app, &stamp);
+    if (path.empty())
+        return nullptr;
+    const std::string cache = artPath(app, "custom_covers"), stampPath = cache + ".src";
+    std::string cachedStamp;
+    std::ifstream stampFile(stampPath);
+    if (std::getline(stampFile, cachedStamp) && cachedStamp == stamp)
+        if (SDL_Surface *cached = loadRawCoverSurface(cache, cardSize))
+            return cached;
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    const auto size = f ? (int64_t)f.tellg() : 0;
+    if (size <= 0 || size > 16 * 1024 * 1024)
+        return nullptr;
+    std::string body((size_t)size, '\0');
+    f.seekg(0);
+    std::vector<Uint8> rgba;
+    if (!f.read(&body[0], size) || !decodeStoreImageBody(body, rgba, cardSize, cardSize, 0))
+        return nullptr;
+    SDL_Surface *surface = storeIconSurface(rgba, cardSize, app.id);
+    // Пометку пишем после кеша: прерванная запись не оставит старую картинку с новой пометкой.
+    std::remove(stampPath.c_str());
+    if (surface && saveRawCoverSurface(cache, surface))
+        std::ofstream(stampPath, std::ios::trunc) << stamp << '\n';
+    return surface;
+}
 static SDL_Surface *decodeCoverSurface(const App &app) {
     PerformanceScope perfScope("cover.decode");
-    // Обложка, выбранная пользователем, важнее остальных.
-    if (SDL_Surface *custom = loadRawCoverSurface(artPath(app, "custom_covers"), cardSize))
+    // Картинка из папки пользователя важнее остальных.
+    if (SDL_Surface *custom = loadCustomCover(app))
         return custom;
     SDL_Color c = color(app.accent);
     SDL_Color cardBg{(Uint8)(c.r / 2), (Uint8)(c.g / 2), (Uint8)(c.b / 2), 255};
@@ -592,51 +658,6 @@ static SDL_Surface *storeIconSurface(std::vector<Uint8> &rgba, int size, const s
     if (raw)
         SDL_FreeSurface(raw);
     return icon;
-}
-// Картинки, которые пользователь положил в папку своих обложек.
-static std::vector<std::string> listCoverFiles(const std::string &directory) {
-    std::vector<std::string> files;
-    auto add = [&](const std::string &name) {
-        const size_t dot = name.rfind('.');
-        if (name.empty() || name[0] == '.' || dot == std::string::npos)
-            return;
-        for (const char *ext : {".png", ".jpg", ".jpeg"})
-            if (SDL_strcasecmp(name.c_str() + dot, ext) == 0)
-                files.push_back(name);
-    };
-#ifdef __vita__
-    SceUID dir = sceIoDopen(directory.c_str());
-    if (dir >= 0) {
-        SceIoDirent entry{};
-        while (sceIoDread(dir, &entry) > 0) {
-            if (!SCE_S_ISDIR(entry.d_stat.st_mode))
-                add(entry.d_name);
-            std::memset(&entry, 0, sizeof entry);
-        }
-        sceIoDclose(dir);
-    }
-#else
-    if (DIR *dir = opendir(directory.c_str())) {
-        while (dirent *entry = readdir(dir))
-            add(entry->d_name);
-        closedir(dir);
-    }
-#endif
-    std::sort(files.begin(), files.end());
-    return files;
-}
-// Готовит обложку из картинки пользователя: обрезает до квадрата по центру и уменьшает.
-static SDL_Surface *customCoverSurface(const std::string &path, const std::string &titleId) {
-    std::ifstream f(path, std::ios::binary | std::ios::ate);
-    const auto size = f ? (int64_t)f.tellg() : 0;
-    if (size <= 0 || size > 16 * 1024 * 1024)
-        return nullptr;
-    std::string body((size_t)size, '\0');
-    f.seekg(0);
-    std::vector<Uint8> rgba;
-    if (!f.read(&body[0], size) || !decodeStoreImageBody(body, rgba, cardSize, cardSize, 0))
-        return nullptr;
-    return storeIconSurface(rgba, cardSize, titleId);
 }
 // Сохраняет иконку магазина как обложку приложения с указанным ID.
 // Возвращает false, если на диске нет ни чёткой, ни маленькой иконки.

@@ -241,8 +241,7 @@ sceIoMkdir(HORIZON_DATA_DIR "", 0777);
 sceIoMkdir(HORIZON_DATA_DIR "/covers", 0777);
 sceIoMkdir(HORIZON_DATA_DIR "/custom_covers", 0777);
 // Папка с картинками пользователя лежит отдельно, чтобы полный сброс ее не удалял.
-const char *userCoversPath = "ux0:data/HorizonCovers";
-sceIoMkdir(userCoversPath, 0777);
+sceIoMkdir(userCoversDirectory, 0777);
 SDL_SetHint("SDL_HINT_VITA_TOUCH_MOUSE_DEVICE", "0");
 #else
 const char *fontPath = "assets/font.png";
@@ -262,8 +261,7 @@ const char *storeCatalogPath = "data/store_catalog_cache.tsv";
 const char *storeAssetDir = "data/store_icons/";
 mkdir("assets/covers", 0755);
 mkdir("assets/custom_covers", 0755);
-const char *userCoversPath = "my_covers";
-mkdir(userCoversPath, 0755);
+mkdir(userCoversDirectory, 0755);
 mkdir("data/store_icons", 0755);
 #endif
 if (!categoriesOverride.empty())

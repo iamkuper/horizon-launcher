@@ -172,6 +172,9 @@ for (auto &ready : readyStoreCards) {
         saveRawCoverSurface(artPath(entry.second, "covers"), surface);
         for (size_t i = 0; i < apps.size(); ++i)
             if (apps[i].id == entry.first) {
+                // Картинка пользователя важнее иконки магазина.
+                if (!customCoverPath(apps[i]).empty())
+                    break;
                 coverAtlas.drop((int)i);
                 iconChecked[i] = coverAtlas.insert((int)i, surface, visible, 0, (int)visible.size());
                 break;
@@ -566,7 +569,7 @@ if (pad) {
     stickY = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
 }
 #endif
-int context = downloadsOpen || settingsOpen || categoryPicker || coverPicker || configureOpen || uninstallConfirm || !cancelConfirmId.empty() || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
+int context = downloadsOpen || settingsOpen || categoryPicker || configureOpen || uninstallConfirm || !cancelConfirmId.empty() || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
                   ? 0
                   : (storeOpen ? 2 : 1);
 int direction = 0;

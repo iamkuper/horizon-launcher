@@ -212,17 +212,9 @@ auto moveStoreSelection = [&](int dx, int dy) {
 bool categoryPicker = false, settingsOpen = false, aboutOpen = false;
 bool configureOpen = false, renameOpen = false, renameReplace = false, renameImeSeen = false;
 int configureChoice = 0;
-enum class ConfigureItem { category, rename, cover, hide, uninstall };
+enum class ConfigureItem { category, rename, hide, uninstall };
 std::vector<ConfigureItem> configureItems;
 constexpr int configureRowsY = 138, configureRowStep = 44;
-// Выбор своей обложки: первая строка возвращает исходную, дальше файлы из папки пользователя.
-bool coverPicker = false;
-std::vector<std::string> coverFiles;
-int coverChoice = 0;
-constexpr int coverRowsY = 150, coverRowStep = 40, coverRows = 6;
-auto coverFirstRow = [&]() {
-    return std::max(0, coverChoice - coverRows + 1);
-};
 bool uninstallConfirm = false;
 Uint32 renameStarted = 0;
 std::string configureId, renameDraft;
@@ -383,7 +375,7 @@ constexpr int plateKeySize = 36;
 SDL_Rect downloadPlateBox{0, 0, 0, 0};
 auto downloadsAvailable = [&]() {
     return !downloadsOpen && !configureOpen && !renameOpen && !uninstallConfirm &&
-           !fullResetConfirm && !categoryPicker && !coverPicker && !aboutOpen && !storeIntroPhase &&
+           !fullResetConfirm && !categoryPicker && !aboutOpen && !storeIntroPhase &&
            !storeKeyboardOpen && cancelConfirmId.empty();
 };
 auto downloadPlate = [&]() {
@@ -490,7 +482,7 @@ auto openConfigure = [&]() {
     const App &app = apps[visible[selected]];
     configureId = app.id;
     configureChoice = 0;
-    configureItems = {ConfigureItem::category, ConfigureItem::rename, ConfigureItem::cover};
+    configureItems = {ConfigureItem::category, ConfigureItem::rename};
     if (app.id != storeId)
         configureItems.push_back(ConfigureItem::hide);
     if (canUninstall(app))
@@ -542,45 +534,6 @@ auto toggleHidden = [&]() {
     layoutReset = true;
     announce(hide ? "Application hidden. Settings can show it" : "Application is visible again");
 };
-auto openCoverPicker = [&]() {
-    coverFiles = listCoverFiles(userCoversPath);
-    coverChoice = coverFiles.empty() ? 0 : 1;
-    coverPicker = true;
-};
-auto applyCover = [&]() {
-    auto it = std::find_if(apps.begin(), apps.end(),
-                           [&](const App &app) { return app.id == configureId; });
-    coverPicker = false;
-    if (it == apps.end())
-        return;
-    const int index = (int)(it - apps.begin());
-    const std::string target = artPath(*it, "custom_covers");
-    if (coverChoice == 0) {
-        std::remove(target.c_str());
-        std::remove((target + ".bak").c_str());
-        coverAtlas.drop(index);
-        iconChecked[index] = false;
-    } else {
-        SDL_Surface *surface = customCoverSurface(
-            std::string(userCoversPath) + "/" + coverFiles[coverChoice - 1], configureId);
-        if (!surface) {
-            announce("Could not read the image");
-            return;
-        }
-        const bool saved = saveRawCoverSurface(target, surface);
-        if (saved) {
-            coverAtlas.drop(index);
-            iconChecked[index] =
-                coverAtlas.insert(index, surface, visible, 0, (int)visible.size());
-        }
-        SDL_FreeSurface(surface);
-        if (!saved) {
-            announce("Could not save the cover");
-            return;
-        }
-    }
-    announce("Cover updated");
-};
 auto configureAction = [&]() {
     const ConfigureItem item = configureItems[configureChoice];
     if (item == ConfigureItem::category) {
@@ -592,9 +545,6 @@ auto configureAction = [&]() {
     } else if (item == ConfigureItem::hide) {
         configureOpen = false;
         toggleHidden();
-    } else if (item == ConfigureItem::cover) {
-        configureOpen = false;
-        openCoverPicker();
     } else {
         configureOpen = false;
         renameOpen = true;
@@ -824,7 +774,9 @@ auto changeSetting = [&](int direction) {
             coverLoader.clear();
             coverLoader.resume();
         }
-        coverAtlas.clear();
+        coverAtlas.init(apps.size());
+        // Список может не измениться, а обложки все равно нужно загрузить заново.
+        iconChecked.assign(apps.size(), false);
         if (libAsync) {
             libLoader.request(library, effectiveCachePath, true);
             announce("Scanning applications...");

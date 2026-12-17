@@ -570,39 +570,6 @@ auto configureMove = [&](int direction) {
     const int count = (int)configureItems.size();
     configureChoice = (configureChoice + direction + count) % count;
 };
-auto handleCoverEvent = [&](const SDL_Event &e) {
-    const int count = (int)coverFiles.size() + 1;
-    auto move = [&](int direction) { coverChoice = (coverChoice + direction + count) % count; };
-    if (e.type == SDL_KEYDOWN && !e.key.repeat) {
-        auto key = e.key.keysym.sym;
-        if (key == SDLK_ESCAPE)
-            coverPicker = false;
-        else if (key == SDLK_UP)
-            move(-1);
-        else if (key == SDLK_DOWN)
-            move(1);
-        else if (key == SDLK_RETURN || key == SDLK_SPACE)
-            applyCover();
-    } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
-        auto button = e.cbutton.button;
-        if (button == SDL_CONTROLLER_BUTTON_B)
-            coverPicker = false;
-        else if (button == SDL_CONTROLLER_BUTTON_DPAD_UP)
-            move(-1);
-        else if (button == SDL_CONTROLLER_BUTTON_DPAD_DOWN)
-            move(1);
-        else if (button == SDL_CONTROLLER_BUTTON_A)
-            applyCover();
-    } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
-        const int row = e.button.y < coverRowsY ? -1 : (e.button.y - coverRowsY) / coverRowStep;
-        if (e.button.x < 270 || e.button.x >= 690 || e.button.y < 82 || e.button.y >= 458)
-            coverPicker = false;
-        else if (row >= 0 && row < coverRows && coverFirstRow() + row < count) {
-            coverChoice = coverFirstRow() + row;
-            applyCover();
-        }
-    }
-};
 auto handleConfigureEvent = [&](const SDL_Event &e) {
     if (renameOpen) {
         if (e.type == SDL_TEXTINPUT) {
@@ -782,8 +749,6 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
         handleDownloadsEvent(e);
     else if (opensDownloads(e))
         openDownloads();
-    else if (coverPicker)
-        handleCoverEvent(e);
     else if (configureOpen || renameOpen)
         handleConfigureEvent(e);
     else if (settingsOpen)
