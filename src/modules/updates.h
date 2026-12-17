@@ -25,11 +25,14 @@ struct UpdateProgress {
 
 // Строка экрана загрузок.
 struct DownloadTask {
-    enum State { downloading, installing, unpacking, waiting, paused };
+    enum State { downloading, installing, unpacking, waiting, paused, receiving };
     std::string id, title;
     State state = waiting;
     uint64_t received = 0, total = 0;
     bool canPause = false, canCancel = false;
+    // Только для приёма по FTP.
+    std::string path;
+    double bytesPerSecond = 0;
 };
 
 // Ограничивает частоту публикации прогресса, сохраняя немедленное обновление

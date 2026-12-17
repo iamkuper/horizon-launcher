@@ -586,6 +586,61 @@ unsigned int ftpvita_get_upload_generation(void){
 void ftpvita_get_upload_stats(unsigned int *active,unsigned int *bytes){
  *active=__atomic_load_n(&upload_active,__ATOMIC_RELAXED);*bytes=__atomic_load_n(&upload_bytes,__ATOMIC_RELAXED);
 }
+static struct {
+	int used;
+	ftpvita_upload_info_t info;
+} upload_slots[FTPVITA_MAX_UPLOADS];
+/* Критическая секция короткая: только копирование пути и счётчика. */
+static char upload_slots_lock = 0;
+static void upload_slots_acquire(void)
+{
+	while (__atomic_test_and_set(&upload_slots_lock, __ATOMIC_ACQUIRE))
+		sceKernelDelayThread(100);
+}
+static void upload_slots_release(void)
+{
+	__atomic_clear(&upload_slots_lock, __ATOMIC_RELEASE);
+}
+static int upload_slot_open(const char *path)
+{
+	int i, slot = -1;
+	upload_slots_acquire();
+	for (i = 0; i < FTPVITA_MAX_UPLOADS && slot < 0; i++)
+		if (!upload_slots[i].used) {
+			slot = i;
+			upload_slots[i].used = 1;
+			upload_slots[i].info.bytes = 0;
+			snprintf(upload_slots[i].info.path, sizeof(upload_slots[i].info.path), "%s", path);
+		}
+	upload_slots_release();
+	return slot;
+}
+static void upload_slot_add(int slot, int bytes)
+{
+	if (slot < 0)
+		return;
+	upload_slots_acquire();
+	upload_slots[slot].info.bytes += (unsigned int)bytes;
+	upload_slots_release();
+}
+static void upload_slot_close(int slot)
+{
+	if (slot < 0)
+		return;
+	upload_slots_acquire();
+	upload_slots[slot].used = 0;
+	upload_slots_release();
+}
+int ftpvita_get_uploads(ftpvita_upload_info_t *out, int max)
+{
+	int i, count = 0;
+	upload_slots_acquire();
+	for (i = 0; i < FTPVITA_MAX_UPLOADS && count < max; i++)
+		if (upload_slots[i].used)
+			out[count++] = upload_slots[i].info;
+	upload_slots_release();
+	return count;
+}
 unsigned int ftpvita_get_transfer_count(void){
  return __atomic_load_n(&upload_active,__ATOMIC_RELAXED)+__atomic_load_n(&download_active,__ATOMIC_RELAXED);
 }
@@ -626,8 +681,10 @@ static void receive_file(ftpvita_client_info_t *client, const char *path)
 		client_send_ctrl_msg(client, "150 Opening Image mode data transfer." FTPVITA_EOL);
 
         __atomic_fetch_add(&upload_active,1,__ATOMIC_RELAXED);
+        const int upload_slot = upload_slot_open(path);
         while ((bytes_recv = client_recv_data_raw(client, buffer, file_buf_size)) > 0) {
             __atomic_fetch_add(&upload_bytes,(unsigned int)bytes_recv,__ATOMIC_RELAXED);
+            upload_slot_add(upload_slot, bytes_recv);
             int offset=0;while(offset<bytes_recv){int written=sceIoWrite(fd,buffer+offset,bytes_recv-offset);if(written<=0){bytes_recv=-1;break;}offset+=written;}if(bytes_recv<0)break;
         }
 		sceIoClose(fd);
@@ -640,6 +697,7 @@ static void receive_file(ftpvita_client_info_t *client, const char *path)
 			client_send_ctrl_msg(client, "426 Connection closed; transfer aborted." FTPVITA_EOL);
 		}
         /* Публикуем завершение после закрытия файла и удаления неполной копии. */
+        upload_slot_close(upload_slot);
         __atomic_fetch_add(&upload_generation,1,__ATOMIC_RELEASE);
         __atomic_fetch_sub(&upload_active,1,__ATOMIC_RELEASE);
 		client_close_data_connection(client);

@@ -39,9 +39,20 @@ if (oledOff) {
             const bool loading = task.state == DownloadTask::downloading;
             if (loading && task.total)
                 state = formatDownloadProgress(task.received, task.total, russianUi);
+            const bool receiving = task.state == DownloadTask::receiving;
+            if (receiving)
+                state = formatReceived(task.received) + " · " + formatSpeed(task.bytesPerSecond);
             const std::string title = taskTitle(task);
             const SDL_Rect iconBox{60, y + 8, 42, 42};
-            if (SDL_Texture *icon = taskIcon(task.id)) {
+            if (receiving) {
+                // Значок приёма по FTP из атласа шрифта.
+                roundRect(iconBox.x, iconBox.y, iconBox.w, iconBox.h, 4, {38, 70, 110, 255});
+                const SDL_Rect src{864, 1040, 18, 18}, dst{iconBox.x + 9, iconBox.y + 9, 24, 24};
+                SDL_SetTextureColorMod(fontTex, 255, 255, 255);
+                SDL_SetTextureAlphaMod(fontTex, 235);
+                SDL_RenderCopy(renderer, fontTex, &src, &dst);
+                text(barX, y + 35, fitTextToWidth(task.path, 11, barW - 50), 11, {205, 220, 230, 170});
+            } else if (SDL_Texture *icon = taskIcon(task.id)) {
                 SDL_RenderCopy(renderer, icon, nullptr, &iconBox);
             } else {
                 const SDL_Color tint = color(hashstr(task.id));

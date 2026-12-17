@@ -243,9 +243,46 @@ auto taskState = [&](const DownloadTask &task) -> std::string {
         return russianUi ? "В очереди" : "Queued";
     }
 };
+auto formatSpeed = [&](double bytesPerSecond) {
+    char value[32];
+    const double megabytes = bytesPerSecond / (1024. * 1024.);
+    if (megabytes >= 1.)
+        std::snprintf(value, sizeof value, "%.1f ", megabytes);
+    else
+        std::snprintf(value, sizeof value, "%.0f ", bytesPerSecond / 1024.);
+    std::string result = value;
+    if (russianUi)
+        std::replace(result.begin(), result.end(), '.', ',');
+    return result + (megabytes >= 1. ? (russianUi ? "МБ/с" : "MB/s") : (russianUi ? "КБ/с" : "KB/s"));
+};
+// Принятый объём: мегабайты целыми, гигабайты с десятыми.
+auto formatReceived = [&](uint64_t bytes) {
+    char value[32];
+    const bool large = bytes >= (1ull << 30);
+    std::snprintf(value, sizeof value, large || bytes < (10ull << 20) ? "%.1f " : "%.0f ",
+                  bytes / (large ? 1073741824. : 1048576.));
+    std::string result = value;
+    if (russianUi)
+        std::replace(result.begin(), result.end(), '.', ',');
+    return result + (large ? (russianUi ? "ГБ" : "GB") : (russianUi ? "МБ" : "MB"));
+};
 // Возвращает задания и поправляет выбор, если выбранное задание завершилось.
 auto downloadTasks = [&]() {
     auto tasks = updates.tasks();
+    // Пакеты, которые компьютер передаёт по FTP, стоят первыми.
+    std::vector<DownloadTask> received;
+    for (const auto &file : ftp.packages) {
+        DownloadTask task;
+        const size_t slash = file.path.find_last_of('/');
+        task.id = "ftp:" + file.path;
+        task.title = file.path.substr(slash == std::string::npos ? 0 : slash + 1);
+        task.path = slash == std::string::npos ? "" : file.path.substr(0, slash);
+        task.state = DownloadTask::receiving;
+        task.received = file.bytes;
+        task.bytesPerSecond = file.bytesPerSecond;
+        received.push_back(std::move(task));
+    }
+    tasks.insert(tasks.begin(), received.begin(), received.end());
     auto it = std::find_if(tasks.begin(), tasks.end(),
                            [&](const DownloadTask &task) { return task.id == downloadsSelected; });
     if (it != tasks.end())
@@ -344,10 +381,20 @@ auto downloadPlate = [&]() {
         return plate;
     const auto tasks = updates.tasks();
     // Одни только загрузки на паузе место на экране не занимают.
-    if (tasks.empty() || tasks[0].state == DownloadTask::paused)
+    const bool noDownloads = tasks.empty() || tasks[0].state == DownloadTask::paused;
+    const int frameWidth = 12 + 10 + plateKeySize + 8;
+    if (noDownloads && ftp.receiving) {
+        const std::string speed = formatSpeed(ftp.receiveSpeed);
+        plate.label = (russianUi ? "FTP загрузка · " : "FTP upload · ") + speed;
+        if (footerRight + 20 + textWidth(plate.label, 13) + frameWidth > 910)
+            plate.label = "FTP · " + speed;
+        const int width = textWidth(plate.label, 13) + frameWidth;
+        plate.box = {910 - width, 496, width, 28};
+        return plate;
+    }
+    if (noDownloads)
         return plate;
     const DownloadTask &task = tasks[0];
-    const int frameWidth = 12 + 10 + plateKeySize + 8;
     // Название сокращаем до свободного места, а если его почти нет, убираем.
     auto withTitle = [&](const std::string &label) {
         const int room = 910 - footerRight - 20 - frameWidth - textWidth(label + " · ", 13);

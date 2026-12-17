@@ -19,6 +19,15 @@ int ftpvita_is_initialized();
 int ftpvita_server_healthy(void);
 void ftpvita_get_upload_stats(unsigned int *active, unsigned int *bytes);
 unsigned int ftpvita_get_upload_generation(void);
+
+/* Files being received right now. */
+#define FTPVITA_MAX_UPLOADS 8
+typedef struct {
+	char path[256];
+	unsigned long long bytes;
+} ftpvita_upload_info_t;
+/* Fills up to max entries and returns their number. */
+int ftpvita_get_uploads(ftpvita_upload_info_t *out, int max);
 int ftpvita_get_client_count(void);
 unsigned int ftpvita_get_transfer_count(void);
 int ftpvita_add_device(const char *devname);

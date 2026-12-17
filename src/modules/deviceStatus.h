@@ -116,17 +116,68 @@ static DeviceStatus readDeviceStatus() {
 }
 
 // Обертка FTP-сервера. Хранит состояние соединения и статистику передачи.
+// Пакет, который сейчас принимается по FTP.
+struct FtpUpload {
+    std::string path;
+    uint64_t bytes = 0;
+    double bytesPerSecond = 0;
+};
 struct FtpService {
     std::string address = "Offline", boundIp;
     bool running = false, uploading = false;
     Uint32 retryAt = 0, statsAt = 0, lastBytes = 0;
     double bytesPerSecond = 0;
+    // Приём с учётом коротких пауз между файлами: папка с мелкими файлами не должна мигать в плашке.
+    bool receiving = false;
+    double receiveSpeed = 0;
+    Uint32 receiveSeenAt = 0, receiveAt = 0, receiveBytes = 0;
+    std::vector<FtpUpload> packages;
+    // Пакеты, приём которых закончился: успешно или обрывом.
+    std::vector<FtpUpload> finishedPackages;
+
+    static bool isPackage(const std::string &path) {
+        return path.size() > 4 && SDL_strcasecmp(path.c_str() + path.size() - 4, ".vpk") == 0;
+    }
+    // Обновляет список принимаемых пакетов и скорость каждого.
+    void setPackages(std::vector<FtpUpload> current, Uint32 elapsed) {
+        for (const auto &old : packages) {
+            auto it = std::find_if(current.begin(), current.end(),
+                                   [&](const FtpUpload &u) { return u.path == old.path; });
+            if (it == current.end())
+                finishedPackages.push_back(old);
+            else if (it->bytes >= old.bytes && elapsed)
+                it->bytesPerSecond = (double)(it->bytes - old.bytes) * 1000. / elapsed;
+        }
+        packages = std::move(current);
+    }
     // Обновляет статистику передачи для отображения скорости.
     bool sample() {
 #ifdef __vita__
         unsigned int active = 0, bytes = 0;
         ftpvita_get_upload_stats(&active, &bytes);
         Uint32 now = SDL_GetTicks(), elapsed = now - statsAt;
+        if (active > 0 || bytes != receiveBytes)
+            receiveSeenAt = now;
+        if (!receiving && active > 0) {
+            receiving = true;
+            receiveAt = now;
+            receiveBytes = bytes;
+            receiveSpeed = 0;
+        }
+        if (receiving && now - receiveAt >= 1000) {
+            receiveSpeed = (double)(Uint32)(bytes - receiveBytes) * 1000. / (now - receiveAt);
+            std::array<ftpvita_upload_info_t, FTPVITA_MAX_UPLOADS> files;
+            const int count = ftpvita_get_uploads(files.data(), (int)files.size());
+            std::vector<FtpUpload> current;
+            for (int i = 0; i < count; ++i)
+                if (isPackage(files[i].path))
+                    current.push_back({files[i].path, files[i].bytes, 0});
+            setPackages(std::move(current), now - receiveAt);
+            receiveAt = now;
+            receiveBytes = bytes;
+            if (!active && now - receiveSeenAt >= 2000)
+                receiving = false;
+        }
         bool changed = (active > 0) != uploading;
         if (elapsed >= 500 || changed) {
             bytesPerSecond = active > 0 && elapsed > 0
@@ -149,6 +200,9 @@ struct FtpService {
         running = false;
         uploading = false;
         bytesPerSecond = 0;
+        receiving = false;
+        receiveSpeed = 0;
+        packages.clear();
         lastBytes = 0;
         statsAt = SDL_GetTicks();
         boundIp.clear();

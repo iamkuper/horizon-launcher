@@ -943,8 +943,17 @@ if (ftpRestartPending) {
     redraw = true;
 }
 #endif
-if (ftp.sample() && ftp.uploading)
+const bool ftpWasReceiving = ftp.receiving;
+if (ftp.sample() && (ftp.uploading || ftp.receiving || ftpWasReceiving))
     redraw = true;
+if (!ftp.finishedPackages.empty()) {
+    for (const auto &file : ftp.finishedPackages)
+        // Сервер удаляет неполный файл после обрыва.
+        if (UpdateService::fileSize(file.path) > 0)
+            announce((russianUi ? "Получен " : "Received ") + file.path.substr(file.path.find_last_of('/') + 1));
+    ftp.finishedPackages.clear();
+    redraw = true;
+}
 #ifdef __vita__
 // Каждая завершённая передача отодвигает сканирование. Счётчик замечает
 // даже короткие загрузки между двумя опросами интерфейса.
