@@ -31,20 +31,12 @@ static const char *pluginErrorText(PluginSetup::Result result) {
            : result == PluginSetup::noSpace ? "Could not copy the plugins to ur0"
                                             : "Could not change config.txt";
 }
-// Перезагружает приставку. После нее плагин возврата один раз откроет Horizon сам.
-// Вызывать, когда потоки, сеть и графика уже закрыты.
-static void restartConsole(bool openHorizon) {
+// Перезагружает приставку. Вызывать, когда потоки, сеть и графика уже закрыты.
+static void restartConsole() {
 #ifdef __vita__
-    if (openHorizon) {
-        sceIoMkdir("ux0:data/Horizon", 0777);
-        if (FILE *f = std::fopen("ux0:data/Horizon/start_once", "w"))
-            std::fclose(f);
-    }
     sceIoSync("ur0:", 0);
     sceIoSync("ux0:", 0);
     if (scePowerRequestColdReset() >= 0)
         sceKernelDelayThread(15 * 1000 * 1000);
-#else
-    (void)openHorizon;
 #endif
 }

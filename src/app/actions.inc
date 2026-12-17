@@ -1061,6 +1061,12 @@ auto installSelfUpdate = [&]() {
 auto applyStartAtBoot = [&]() {
 #ifdef __vita__
     const char *mark = "ux0:data/Horizon/start_at_boot";
+    // Плагин оставил отметку: в прошлый раз система зависла, открывая Horizon.
+    if (sceIoRemove("ux0:data/Horizon/start_at_boot.failed") >= 0 && settings.startAtBoot) {
+        settings.startAtBoot = 0;
+        saveSettings(settingsPath, settings);
+        announce("Start with the console was turned off after a failure");
+    }
     SceIoStat stat{};
     if ((sceIoGetstat(mark, &stat) >= 0) == (settings.startAtBoot != 0))
         return true;

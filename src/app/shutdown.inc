@@ -110,7 +110,7 @@ auto restartProcess = [&]() {
 if (exitRequested) {
     if (pluginRestart) {
         traceAppTransition("console.restart");
-        restartConsole(pluginCheck.state.load() == PluginSetup::current);
+        restartConsole();
     }
     traceAppTransition("launcher.exit", "livearea");
     sceKernelExitProcess(0);

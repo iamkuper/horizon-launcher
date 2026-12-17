@@ -102,21 +102,28 @@ int main(void) {
         memset(&r, 0, sizeof r);
         for (int i = 0; i < 20; i++)
             assert(step(0, 0, i % 2, 0) == returnNothing);
-        // Запуск вместе с приставкой: повторы до появления Horizon.
-        ReturnInput none = {0, 0, 0, 0}, horizon = {1, 0, 0, 0}, other = {0, 0, 1, 0};
-        BootLogic boot = {0, 0, 0};
+        // Запуск вместе с приставкой: только после загрузки оболочки и один раз.
+        ReturnInput none = {0}, ready = {0}, horizon = {0}, other = {0};
+        ready.ready = horizon.horizon = other.other = 1;
+        BootLogic boot = {0};
+        for (unsigned t = 0; t < 59000; t += 100)
+            assert(!bootStep(&boot, &none, now + t, t) && !boot.done);
+        assert(!bootStep(&boot, &none, now, 60000) && boot.done);
+        boot = (BootLogic){0};
+        assert(!bootStep(&boot, &none, now, 9000) && bootStep(&boot, &ready, now, 9100));
+        assert(bootStep(&boot, &none, now, 9200)); // Система отказала: просим еще.
+        bootAccepted(&boot, now);
+        assert(!bootStep(&boot, &none, now + 100, 9300) && !boot.done);
+        assert(!bootStep(&boot, &horizon, now + 200, 9400) && boot.done);
+        boot = (BootLogic){0};
         int asks = 0;
         for (int i = 0; i < 1000; i++)
-            asks += bootStep(&boot, &none, now += 100);
+            asks += bootStep(&boot, &ready, now, 9000);
         assert(asks == bootAsks && boot.done);
-        boot = (BootLogic){0, 0, 0};
-        assert(bootStep(&boot, &none, now) && !bootStep(&boot, &none, now + 100));
-        assert(!bootStep(&boot, &horizon, now + 200) && boot.done);
-        assert(!bootStep(&boot, &none, now + 60000));
-        boot = (BootLogic){0, 0, 0};
-        assert(!bootStep(&boot, &other, now) && boot.done);
-        boot = (BootLogic){0, 1, 0}; // Настройка выключена.
-        assert(!bootStep(&boot, &none, now));
+        boot = (BootLogic){0};
+        assert(!bootStep(&boot, &other, now, 5000) && boot.done && !bootStep(&boot, &ready, now, 9000));
+        boot = (BootLogic){0, 1, 0, 0, 0}; // Настройка выключена.
+        assert(!bootStep(&boot, &ready, now, 9000));
     }
     puts("return logic: PASS");
 }

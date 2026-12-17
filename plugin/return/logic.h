@@ -13,6 +13,7 @@ typedef enum { returnNothing, returnReadMark, returnOpen } ReturnAction;
 typedef struct {
     int horizon, game, other; // Что сейчас запущено.
     int cancel;               // Зажата кнопка отмены.
+    int ready; // Оболочка догрузилась: работает NPXS10079.
 } ReturnInput;
 
 typedef struct {
@@ -105,25 +106,35 @@ static ReturnAction returnStep(ReturnLogic *r, const ReturnInput *in, unsigned n
     return returnNothing;
 }
 
-// Запуск Horizon вместе с приставкой. Пока оболочка не готова, система может потерять запрос,
-// поэтому повторяем его, но останавливаемся, как только открылось любое приложение.
-enum { bootAgain = 3000, bootAsks = 10 };
+// Запуск Horizon вместе с приставкой. Запрос до полной загрузки оболочки вешает систему, поэтому
+// ждем, пока она сама запустит служебное приложение NPXS10079. Отказ системы повторяем, а после
+// согласия второй раз не просим.
+enum { bootReadyLimit = 60000, bootAsks = 50, bootOpenLimit = 10000 };
 typedef struct {
-    int asks, done;
+    int asks, done, ready, accepted;
     unsigned since;
 } BootLogic;
 
-static int bootStep(BootLogic *b, const ReturnInput *in, unsigned now) {
-    if (b->done || (b->asks && now - b->since < bootAgain))
-        b->done |= in->horizon || in->game || in->other || in->cancel;
-    else if (in->horizon || in->game || in->other || in->cancel || b->asks >= bootAsks)
+// 1: пора просить систему открыть Horizon. elapsed: сколько работает оболочка.
+static int bootStep(BootLogic *b, const ReturnInput *in, unsigned now, unsigned elapsed) {
+    if (b->done)
+        return 0;
+    b->ready |= in->ready;
+    if (in->horizon || in->game || in->other || in->cancel ||
+        (b->accepted ? now - b->since >= bootOpenLimit
+                     : b->asks >= bootAsks || (!b->ready && elapsed >= bootReadyLimit))) {
         b->done = 1;
-    else {
-        b->asks++;
-        b->since = now;
-        return 1;
+        return 0;
     }
-    return 0;
+    if (!b->ready || b->accepted)
+        return 0;
+    b->asks++;
+    return 1;
+}
+
+static void bootAccepted(BootLogic *b, unsigned now) {
+    b->accepted = 1;
+    b->since = now;
 }
 
 #endif

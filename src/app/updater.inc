@@ -502,8 +502,8 @@ int main(int argc, char **argv) {
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();
-    // Плагины начинают работать после перезагрузки, она же откроет новый Horizon.
+    // Плагины начинают работать после перезагрузки.
     if (work.restart.load())
-        restartConsole(true);
+        restartConsole();
     return returnToHorizon();
 }

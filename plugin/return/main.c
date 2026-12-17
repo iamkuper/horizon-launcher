@@ -27,7 +27,8 @@
 #define MARK FOLDER "/return.txt"           // Title ID игры, пишет Horizon.
 #define MENU FOLDER "/menu.bin"             // Картинки меню, пишет Horizon.
 #define BOOT FOLDER "/start_at_boot"        // Файл создает Horizon: запуск вместе с приставкой.
-#define ONCE FOLDER "/start_once"           // Открыть Horizon после перезагрузки, один раз.
+#define TRYING FOLDER "/start_at_boot.trying" // Есть, пока система открывает Horizon при включении.
+#define FAILED FOLDER "/start_at_boot.failed" // Прошлая попытка оборвалась. Horizon выключит настройку.
 #define OFF FOLDER "/return.off"            // Файл отключает плагин.
 #define STARTING FOLDER "/return.starting"  // Есть, пока запуск не признан удачным.
 #define LOG FOLDER "/return.log"
@@ -103,6 +104,8 @@ static int look(const char *game, ReturnInput *in, SceUID *gamePid, int *gameApp
         sceClibMemset(name, 0, sizeof name);
         if (sceAppMgrGetNameById(pid, name) < 0)
             continue;
+        if (!sceClibStrncmp(name, "NPXS10079", 10))
+            in->ready = 1;
         if (!sceClibStrncmp(name, HORIZON, 10)) {
             in->horizon = 1;
             *horizonPid = pid;
@@ -275,16 +278,9 @@ static int work(SceSize size, void *data) {
     (void)size;
     (void)data;
     const unsigned started = ticks();
-    // Horizon откроется сам: звуки LiveArea до этого не нужны.
-    const int once = sceIoRemove(ONCE) >= 0, starting = once || exists(BOOT);
-    const int quiet = starting && coverLoaded() && horizonLinked((const void *)horizonQuiet);
-    if (quiet)
-        note("quiet", horizonQuiet(40000));
     // Пока приставка загружается, кнопку ловим здесь: в module_start она может еще не читаться.
     while (running && ticks() - started < skipWindow) {
         if (skipHeld()) {
-            if (quiet)
-                horizonQuiet(0);
             sceIoRemove(STARTING);
             note("skipped by button", 0);
             return 0;
@@ -298,7 +294,7 @@ static int work(SceSize size, void *data) {
     ReturnLogic logic;
     sceClibMemset(&logic, 0, sizeof logic);
     int stable = 0;
-    BootLogic boot = {0, !starting, 0};
+    BootLogic boot = {0, !exists(BOOT) || exists(FAILED), 0, 0, 0};
     const int cover = coverLoaded();
     note("cover module", cover);
     const int home = cover && horizonLinked((const void *)horizonHomeListen);
@@ -320,13 +316,19 @@ static int work(SceSize size, void *data) {
                 homeStep(in.game ? 0 : horizonPid); // Замок PS общий, меню игры важнее.
             if (!boot.done) {
                 in.cancel = skipHeld();
-                if (bootStep(&boot, &in, now))
-                    note("start at boot", sceAppMgrLaunchAppByUri(0x20000, "psgm:play?titleid=" HORIZON));
-                else if (boot.done) {
-                    note("start at boot done", in.horizon);
-                    // Анимация запуска еще идет, ее звук тоже убираем.
-                    if (quiet)
-                        horizonQuiet(in.horizon ? 3000 : 0);
+                if (bootStep(&boot, &in, now, now - started)) {
+                    if (boot.asks == 1) {
+                        note("shell is ready", now - started);
+                        writeFile(TRYING, "1", SCE_O_TRUNC);
+                    }
+                    const int result = sceAppMgrLaunchAppByUri(0xFFFFF, "psgm:play?titleid=" HORIZON);
+                    if (result >= 0)
+                        bootAccepted(&boot, now);
+                    if (result >= 0 || boot.asks == 1)
+                        note("start at boot", result);
+                } else if (boot.done) {
+                    note("start at boot done", boot.ready | in.horizon << 1);
+                    sceIoRemove(TRYING);
                 }
             }
             const int closing = logic.state >= returnPlaying && !in.game;
@@ -373,12 +375,10 @@ static int work(SceSize size, void *data) {
             }
         }
         sceKernelDelayThread(menu.flags & horizonMenuOpen   ? 40 * 1000
-                             : logic.state >= returnPlaying ? 100 * 1000
+                             : logic.state >= returnPlaying || !boot.done ? 100 * 1000
                                                             : 500 * 1000);
     }
     menuUnlock();
-    if (quiet)
-        horizonQuiet(0);
     if (home)
         homeStep(0);
     if (armed)
@@ -396,6 +396,11 @@ int module_start(SceSize size, const void *data) {
         sceIoRemove(STARTING);
         return SCE_KERNEL_START_NO_RESIDENT;
     }
+    // Система зависла, открывая Horizon: больше не пробуем, пока настройку не включат снова.
+    if (exists(TRYING)) {
+        sceIoRemove(FAILED);
+        sceIoRename(TRYING, FAILED);
+    }
     // Прошлый запуск оборвался раньше 30 секунд: одно включение пропускаем.
     if (exists(STARTING)) {
         sceIoRemove(STARTING);
@@ -403,7 +408,7 @@ int module_start(SceSize size, const void *data) {
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     sceIoMkdir(FOLDER, 0777);
-    writeFile(LOG, "Horizon Return 12\n", SCE_O_TRUNC);
+    writeFile(LOG, "Horizon Return 13\n", SCE_O_TRUNC);
     writeFile(STARTING, "1", SCE_O_TRUNC);
     // Без защитного файла не работаем.
     if (!exists(STARTING))

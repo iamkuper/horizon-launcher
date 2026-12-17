@@ -73,6 +73,8 @@ static std::string tr(const std::string &value) {
         {"Exit to LiveArea", "Выйти в LiveArea"},
         {"Start with the console", "Запуск при включении"},
         {"Install the Horizon plugins first", "Сначала установите плагины Horizon"},
+        {"Start with the console was turned off after a failure",
+         "Запуск при включении отключён после сбоя"},
         {"Horizon plugins", "Плагины Horizon"},
         {"Installed", "Установлены"},
         {"Not installed", "Не установлены"},
