@@ -33,7 +33,7 @@ if (ftp.uploading || webTransfer.receiving) {
     bool storeSyncActive = storeCatalogSync.thread && !storeCatalogSync.isDone();
     bool boost = libScanning || metaScanning || coversFgBusy || storeSyncActive;
     bool isIdle = (Uint32)(now - lastInput) >= clockIdleMs && !bgAnimating && !noticeVisible &&
-                  !coversBusy && !libScanning && !metaScanning;
+                  !coversBusy && !libScanning && !metaScanning && !textEntryActive && !storeIntroPhase;
     clocks.update(isIdle, boost, installing, screenDimmed && dimProgress >= 1.f);
 }
 if (clocks.mode != prevMode && !screenDimmed)
@@ -133,6 +133,7 @@ if (!redraw) {
     }
     if (testIdle)
         limitWait(idleTestStart + 1000);
+    frameContinuous = false;
     sleepUntilEvent(waitMs, clocks.low, screenDimmed);
     continue;
 }

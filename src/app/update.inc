@@ -1,6 +1,7 @@
 // Обработка событий и обновление состояния за кадр.
 const auto perfUpdateStart = perfTrace.stamp();
 Uint32 loopStart = SDL_GetTicks();
+const int64_t loopStartUs = PerformanceTrace::clockUs();
 bool redraw = firstRender || shot || testControls || testCategory || testLaunch || testSettings ||
               testLanguage;
 // Не конкурируем с первым кадром за CPU и ввод-вывод при декодировании обложек.

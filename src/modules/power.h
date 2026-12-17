@@ -1,5 +1,7 @@
 #pragma once
 
+#include "frameClock.h"
+
 #ifdef __vita__
 // Callback только передает флаги главному потоку. SDL и сетевые ресурсы
 // нельзя изменять непосредственно из контекста системного уведомления.
@@ -163,50 +165,35 @@ struct PowerClocks {
 #endif
     }
 
-    // Установка идет на максимальных частотах даже с погашенным экраном. Загрузка их не повышает,
-    // а с погашенным экраном работает на минимальных.
+    FrameClock frames;
+    int appliedLevel = -1;
+
+    void applyLevel(int level) {
+        const FrameClock::Level &l = FrameClock::at(level);
+        apply(l.arm, l.bus, l.gpu, l.xbar);
+        appliedLevel = level;
+    }
+
+    // Установка идет на максимальных частотах даже с погашенным экраном. Пока пользователь что-то делает,
+    // частоту подбирает FrameClock. Без нажатий, в том числе во время загрузки, хватает нижнего уровня,
+    // а с погашенным экраном минимальных частот приставки.
     void update(bool idle, bool boost, bool installing, bool dimmed) {
-        Mode target = installing ? modeInstall
-                      : boost    ? modeBoost
-                      : dimmed   ? modeDimmed
-                      : idle     ? modeIdle
-                                 : modeActive;
-        // Сохраняем аналоговый опрос кнопок при затемнении и частоты,
-        // выбранные системой при запуске Horizon. Частоты простоя включаем
-        // после первого перехода в простой.
-        bool targetLow = false;
-        if (low != targetLow) {
-#ifdef __vita__
-            sceCtrlSetSamplingMode(targetLow ? SCE_CTRL_MODE_DIGITAL : SCE_CTRL_MODE_ANALOG);
-#endif
-            low = targetLow;
-        }
-        Mode previousMode = mode;
-        if (target == modeInstall) {
-            if (previousMode != modeInstall)
-                apply(444, 222, 222, 166);
-        } else if (target == modeDimmed) {
-            if (previousMode != modeDimmed)
-                apply(41, 55, 41, 83);
-        } else if (target == modeBoost) {
-            if (previousMode != modeBoost)
-                apply(333, 222, 166, 166);
-        } else {
-            // Возвращаем исходные системные частоты после нагрузки.
-            if (previousMode != modeUnknown && previousMode != modeActive) {
-#ifdef __vita__
-                apply(arm, bus, gpu, xbar);
-#endif
-            }
-#ifdef __vita__
-            else {
-                armNow = scePowerGetArmClockFrequency();
-                busNow = scePowerGetBusClockFrequency();
-                gpuNow = scePowerGetGpuClockFrequency();
-                xbarNow = scePowerGetGpuXbarClockFrequency();
-            }
-#endif
-        }
+        const Mode target = installing ? modeInstall
+                            : boost    ? modeBoost
+                            : dimmed   ? modeDimmed
+                            : idle     ? modeIdle
+                                       : modeActive;
+        if (target == mode && (target != modeActive || appliedLevel == frames.level))
+            return;
+        if (target == modeDimmed)
+            apply(41, 55, 41, 83);
+        else
+            applyLevel(target == modeInstall ? FrameClock::count - 1
+                       : target == modeBoost ? std::max(FrameClock::count - 2, frames.level)
+                       : target == modeIdle  ? 0
+                                             : frames.level);
+        if (target != mode)
+            frames.pause();
         mode = target;
     }
 

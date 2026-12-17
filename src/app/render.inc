@@ -1032,13 +1032,18 @@ if (showStats && !screenDimmed) {
 }
 const auto perfRenderEnd = perfTrace.stamp();
 lastWork = SDL_GetTicks() - loopStart;
+const int64_t frameWorkUs = PerformanceTrace::clockUs() - loopStartUs;
+const int64_t frameBudgetUs = settings.fpsLimit ? 16667 : 33333;
 if (!shot) {
-    Uint32 frameLimit = frameMinMs;
-    if (settings.fpsLimit)
-        frameLimit = 17;
-    Uint32 since = SDL_GetTicks() - lastPresent;
-    if (since < frameLimit)
-        SDL_Delay(frameLimit - since);
+    // Отсчет от начала прошлого вывода: время самого вывода тоже входит в кадр.
+    const int64_t left = frameBudgetUs - (PerformanceTrace::clockUs() - presentStartUs);
+    if (left > 0) {
+#ifdef __vita__
+        sceKernelDelayThread((SceUInt)std::min<int64_t>(left, frameBudgetUs));
+#else
+        SDL_Delay((Uint32)((std::min(left, frameBudgetUs) + 999) / 1000));
+#endif
+    }
 }
 // Передаем готовый кадр SDL. На Vita это также дает системной клавиатуре возможность обновить свой интерфейс.
 #ifndef __vita__
@@ -1088,6 +1093,8 @@ if (!menuBackdrop.empty()) {
 }
 #endif
 const auto perfPresentStart = perfTrace.stamp();
+const int64_t previousPresentUs = presentStartUs;
+presentStartUs = PerformanceTrace::clockUs();
 SDL_RenderPresent(renderer);
 const auto perfPresentEnd = perfTrace.stamp();
 if (perfPresentStart)
@@ -1115,6 +1122,16 @@ if (!firstUiPresentLogged) {
     Uint32 done = SDL_GetTicks();
     lastPresent = done;
     lastPresentedDimmed = screenDimmed;
+    // Частоту подбираем только по кадрам, идущим подряд: после ожидания промежуток не показателен.
+    const int64_t interval = presentStartUs - previousPresentUs;
+    if (!frameContinuous || interval > 250000 || clocks.mode != PowerClocks::modeActive)
+        clocks.frames.pause();
+    else if (clocks.frames.frame(presentStartUs, interval, frameWorkUs, frameBudgetUs)) {
+        char name[32];
+        std::snprintf(name, sizeof name, "clock.arm.%d", FrameClock::at(clocks.frames.level).arm);
+        perfTrace.mark(name);
+    }
+    frameContinuous = true;
     dimRedrawPending = false;
     statsFrames++;
 }

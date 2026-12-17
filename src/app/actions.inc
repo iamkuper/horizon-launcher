@@ -912,7 +912,8 @@ bool firstRender = true, noticeWasVisible = false, firstDeviceStatusLogged = fal
      firstUiPresentLogged = false;
 int64_t displayedMinute = -1;
 int displayedChargePhase = -1;
-bool dimRedrawPending = false, lastPresentedDimmed = false;
+bool dimRedrawPending = false, lastPresentedDimmed = false, frameContinuous = false;
+int64_t presentStartUs = 0; // Начало прошлого вывода кадра, микросекунды.
 bool wasDimmed = false, wakeInjected = false, ftpRestartPending = false, wakeFramePending = false,
      idleDisplayOff = false;
 Uint32 idleBlackStarted = 0;
