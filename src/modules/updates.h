@@ -180,6 +180,9 @@ struct UpdateService {
     std::atomic<bool> pauseRequested{false};
     std::atomic<bool> manualPauseRequested{false};
     std::string manualPauseId;
+    // Загрузка, которую нужно не приостановить, а отменить.
+    std::string cancelId;
+    std::vector<UpdateJob> cancelled;
     std::vector<UpdateJob> manuallyPaused;
     static constexpr int maxFailures = 6;
     static constexpr uint64_t progressBytes = 256 * 1024;
@@ -476,6 +479,95 @@ struct UpdateService {
         progress = {};
         return true;
     }
+    // Удаляет все скачанное заданием. Файл VPK, который пользователь положил сам, не трогаем.
+    static void removeDownloadFiles(const UpdateJob &job) {
+        if (job.packageInstall && !job.localPath.empty())
+            return;
+        const std::string base = job.storeInstall || job.packageInstall
+                                     ? root() + "/" + job.id
+                                     : updateBase(job.id, job.version);
+        for (const char *suffix : {".part", ".vpk", ".data.part", ".data.zip"})
+            std::remove((base + suffix).c_str());
+    }
+    // Вызывается под mutex, когда задание уже убрано из всех списков.
+    void dropJob(const UpdateJob &job) {
+        removePausedState(job.id);
+        UpdateJob resume;
+        if (loadResumeState(resume) && resume.id == job.id)
+            removeResumeState();
+        removeDownloadFiles(job);
+        // Автозагрузка не должна сразу начать отмененное обновление заново.
+        if (!job.storeInstall && !job.packageInstall)
+            failedUpdates.insert(job.id + "\t" + job.version);
+        if (progress.id == job.id)
+            progress = {};
+        persistQueue();
+        cancelled.push_back(job);
+        startupMark("update.cancelled", job.id.c_str());
+        if (cond)
+            SDL_CondBroadcast(cond);
+    }
+    // Вызывается под mutex после остановки сетевого потока задания.
+    bool finishCancelled(const UpdateJob &job) {
+        if (cancelId.empty() || cancelId != job.id)
+            return false;
+        cancelId.clear();
+        manualPauseRequested = false;
+        manualPauseId.clear();
+        downloadPaused = false;
+        pauseSaveFailed = false;
+        activeJob = {};
+        dropJob(job);
+        return true;
+    }
+    // Вызывается под mutex. Отменить можно все, что еще не передано установщику.
+    bool waitingJob(const std::string &id) const {
+        return containsJob(queue, id) || containsJob(manuallyPaused, id) ||
+               containsJob(restored, id);
+    }
+    bool canCancel(const std::string &id) {
+        if (!mutex)
+            return false;
+        SDL_LockMutex(mutex);
+        bool ok = (progress.id == id && progress.phase == 1 && downloadActive) || waitingJob(id);
+        SDL_UnlockMutex(mutex);
+        return ok;
+    }
+    // Отменяет загрузку и удаляет скачанную часть.
+    bool cancelDownload(const std::string &id) {
+        if (!mutex)
+            return false;
+        SDL_LockMutex(mutex);
+        bool ok = false;
+        if (progress.id == id && progress.phase == 1 && downloadActive) {
+            // Файл еще открыт сетевым потоком, он закончит отмену сам.
+            cancelId = manualPauseId = id;
+            manualPauseRequested = true;
+            ok = true;
+        } else if (waitingJob(id)) {
+            UpdateJob job;
+            for (auto *jobs : {&restored, &manuallyPaused, &queue})
+                for (auto it = jobs->begin(); it != jobs->end();)
+                    if (it->id == id) {
+                        job = *it;
+                        it = jobs->erase(it);
+                    } else
+                        ++it;
+            dropJob(job);
+            ok = true;
+        }
+        SDL_UnlockMutex(mutex);
+        return ok;
+    }
+    bool takeCancelled(std::vector<UpdateJob> &out) {
+        if (!mutex)
+            return false;
+        SDL_LockMutex(mutex);
+        out.clear();
+        out.swap(cancelled);
+        SDL_UnlockMutex(mutex);
+        return !out.empty();
+    }
     static uint64_t fileSize(const std::string &path) {
 #ifdef __vita__
         SceIoStat st{};
@@ -591,12 +683,13 @@ struct UpdateService {
 
             void checkpoint() {
                 Uint32 now = SDL_GetTicks();
-                if (!checkpointWritten || (Uint32)(now - lastCheckpoint) >= 500u) {
-                    // Сначала сбрасываем буфер файла, затем сохраняем задание.
-                    if (std::fflush(out) == 0 && saveResumeState(*job)) {
-                        checkpointWritten = true;
-                        lastCheckpoint = now;
-                    }
+                if (checkpointWritten && (Uint32)(now - lastCheckpoint) < 500u)
+                    return;
+                // Задание за время загрузки не меняется, поэтому записываем его один раз.
+                // Позицию докачки дает размер файла, его буфер сбрасываем регулярно.
+                if (std::fflush(out) == 0 && (checkpointWritten || saveResumeState(*job))) {
+                    checkpointWritten = true;
+                    lastCheckpoint = now;
                 }
             }
 
@@ -752,13 +845,15 @@ struct UpdateService {
             if (ok) {
                 SDL_LockMutex(self->mutex);
                 self->downloadActive = false;
-                if (self->manualPauseId == job.id) {
+                // Отмена могла прийти вместе с последним блоком: устанавливать уже нельзя.
+                const bool cancelRequested = self->cancelId == job.id;
+                if (self->manualPauseId == job.id && !cancelRequested) {
                     self->manualPauseRequested = false;
                     self->manualPauseId.clear();
                 }
                 SDL_CondBroadcast(self->cond);
                 SDL_UnlockMutex(self->mutex);
-                return 1;
+                return cancelRequested ? -1 : 1;
             }
             break;
         }
@@ -973,6 +1068,10 @@ struct UpdateService {
                     if (result == 0)
                         removeResumeState();
                     SDL_LockMutex(self->mutex);
+                    if (result <= 0 && self->finishCancelled(job)) {
+                        SDL_UnlockMutex(self->mutex);
+                        continue;
+                    }
                     if (result < 0) {
                         if (result == -1 && self->parkManualJob(job)) {
                             SDL_CondBroadcast(self->cond);
@@ -1010,6 +1109,13 @@ struct UpdateService {
                 if (!job.packageInstall)
                     removeStaleUpdates(job.id, job.version);
                 int downloadResult = job.localPath.empty() ? download(job, part, self) : 1;
+                if (downloadResult <= 0) {
+                    SDL_LockMutex(self->mutex);
+                    bool wasCancelled = self->finishCancelled(job);
+                    SDL_UnlockMutex(self->mutex);
+                    if (wasCancelled)
+                        continue;
+                }
                 if (downloadResult < 0) {
                     SDL_LockMutex(self->mutex);
                     if (downloadResult == -1 && self->parkManualJob(job)) {

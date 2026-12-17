@@ -45,6 +45,19 @@ static int fakeDownload(const UpdateJob &job, const std::string &path, UpdateSer
     UpdateService::setProgress(self, {job.id, job.title, 0, 0, 1, false});
     if (job.id == "DEAD00001")
         return -2;
+    // Долгая загрузка: пишет часть файла и ждет паузы или отмены.
+    if (job.title.find("SLOW") == 0) {
+        std::ofstream(path) << "partial";
+        SDL_LockMutex(self->mutex);
+        self->downloadActive = true;
+        SDL_UnlockMutex(self->mutex);
+        while (!self->manualPauseRequested && !self->pauseRequested)
+            SDL_Delay(1);
+        SDL_LockMutex(self->mutex);
+        self->downloadActive = false;
+        SDL_UnlockMutex(self->mutex);
+        return -1;
+    }
     copyFile(job.stage ? gameArchive : "good.zip", path);
     return 1;
 }
@@ -361,6 +374,87 @@ static void testUninstallRules() {
     s.close();
 }
 
+static void testCancel() {
+    reset();
+    auto exists = [](const std::string &path) { return std::filesystem::exists(path); };
+    const std::string root = UpdateService::root();
+    std::vector<UpdateJob> gone;
+    const int installsBefore = installs;
+    UpdateService s;
+    CHECK(s.start());
+    App slow = app("SLOW00001", "1.1"), next = app("SLOW00002", "1.1"), last = app("GAME00003", "1.1");
+    const std::string part = UpdateService::updateBase(slow.id, "1.1") + ".part";
+    CHECK(s.enqueue(slow) && s.enqueue(next) && s.enqueue(last));
+    CHECK(waitFor([&] { return s.downloadActive; }) && exists(part));
+    // Ждущее задание уходит сразу, активное не прерывается.
+    CHECK(s.canCancel(last.id) && s.cancelDownload(last.id));
+    CHECK(s.takeCancelled(gone) && gone.size() == 1 && gone[0].id == last.id);
+    CHECK(!s.isQueued(last.id) && s.isQueued(slow.id));
+    CHECK(slurp(UpdateService::queuePath()).find(last.id) == std::string::npos);
+    // Активное останавливается, файл удаляется, очередь идет дальше.
+    CHECK(s.cancelDownload(slow.id));
+    CHECK(waitFor([&] { return s.takeCancelled(gone); }) && gone[0].id == slow.id);
+    CHECK(!exists(part) && !s.isQueued(slow.id) && s.hasFailedUpdate(slow));
+    CHECK(waitFor([&] { return s.downloadActive && s.snapshot().id == next.id; }));
+    // Загрузка на паузе.
+    CHECK(s.pauseDownload(next.id) && waitFor([&] { return s.isManuallyPaused(next.id); }));
+    CHECK(exists(UpdateService::pausedPath(next.id)) && s.cancelDownload(next.id));
+    CHECK(!exists(UpdateService::pausedPath(next.id)) && !s.isManuallyPaused(next.id));
+    CHECK(!exists(UpdateService::updateBase(next.id, "1.1") + ".part"));
+    CHECK(waitFor([&] { return !s.busy(); }) && !s.canCancel(next.id));
+    CHECK(!s.cancelDownload(next.id) && installs == installsBefore);
+    std::vector<std::pair<std::string, bool>> done;
+    CHECK(!s.takeCompleted(done));
+    // Отмененное обновление можно поставить снова вручную.
+    CHECK(s.enqueue(last) && finish(s)[0].second);
+    s.close();
+    CHECK(UpdateService::loadPendingJobs().empty());
+    // Загрузка магазина и файл VPK пользователя.
+    reset();
+    UpdateService t;
+    CHECK(t.start());
+    StoreRelease r;
+    r.id = r.title = "SLOW00009";
+    r.version = "1.0";
+    r.downloadUrl = "https://example.invalid/shop";
+    const std::string shop = UpdateService::storeJobId(r.id);
+    CHECK(t.enqueueStore(r) && waitFor([&] { return t.downloadActive; }));
+    CHECK(exists(root + "/" + shop + ".part"));
+    copyFile("good.zip", "mine.vpk");
+    App mine = app("VPK_MINE", "");
+    mine.isVpk = true;
+    mine.packageTitleId = "GAME00007";
+    mine.packagePath = "mine.vpk";
+    CHECK(t.enqueuePackage(mine) && t.cancelDownload(mine.id) && exists("mine.vpk"));
+    CHECK(t.cancelDownload(shop) && waitFor([&] { return !t.busy(); }));
+    CHECK(!exists(root + "/" + shop + ".part") && !t.canCancel(shop));
+    CHECK(UpdateService::loadPendingJobs().empty());
+    t.close();
+}
+static void testTrophiesLoadInBackground() {
+    static std::atomic<int> reads;
+    static std::atomic<bool> release;
+    reads = 0;
+    release = false;
+    testTrophies = [](const std::string &id) {
+        ++reads;
+        while (!release)
+            SDL_Delay(1);
+        TrophyInfo info;
+        info.total = id == "GAME00001" ? 10 : 0;
+        return info;
+    };
+    TrophyLoader loader;
+    CHECK(loader.start());
+    App a = app("GAME00001", ""), b = app("GAME00002", "");
+    CHECK(loader.get(a).total == 0 && loader.get(b).total == 0); // Не ждет чтения.
+    release = true;
+    CHECK(waitFor([&] { return loader.get(a).total == 10 && reads == 2; }));
+    CHECK(loader.get(b).total == 0 && reads == 2);
+    loader.close();
+    testTrophies = nullptr;
+}
+
 int main() {
     UpdateService::testDownload = fakeDownload;
     UpdateService::testInstall = fakeInstall;
@@ -375,6 +469,8 @@ int main() {
     testSpaceEstimate();
     testQueueReservesSpace();
     testUninstallRules();
+    testCancel();
+    testTrophiesLoadInBackground();
     testSelfUpdate();
     std::printf("%s\n", failures ? "install queue: FAIL" : "install queue: PASS");
     return failures ? 1 : 0;

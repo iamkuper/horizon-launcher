@@ -173,6 +173,10 @@ if (oledOff) {
                  tr(activeDownload ? "Pause download" : "Resume download"), 15,
                  {230, 238, 244, 220});
         }
+        if (footer.cancel >= 0) {
+            buttonIcon(5, footer.cancel, 501, 18, 210);
+            text(footer.cancel + 25, 501, tr("Cancel"), 15, {230, 238, 244, 220});
+        }
         if (footer.install >= 0) {
             buttonIcon(0, footer.install, 501, 18, 210);
             text(footer.install + 25, 501, storeInstallLabel(), 15,
@@ -573,7 +577,7 @@ if (oledOff) {
             if (settings.values[3])
                 wrappedAppDescription(51, 388, a, 15, screenWidth - 102, 2, {208, 222, 232, 220});
             if (!a.isVpk && appCategory(a) != 5) {
-                TrophyInfo trophy = trophyInfoFor(a);
+                TrophyInfo trophy = trophyLoader.get(a);
                 uint64_t seconds = 0;
                 auto pt = playTimes.find(a.id);
                 if (pt != playTimes.end())
@@ -671,6 +675,9 @@ if (oledOff) {
             prompt(6, moveX, "Move");
             prompt(5, categoryX, "Configure");
         }
+        const int cancelX = cancelPromptX(current, frameUpdate);
+        if (cancelX >= 0)
+            prompt(4, cancelX, tr("Cancel"));
         if (configureOpen) {
             rect(0, 0, screenWidth, screenHeight, {0, 0, 0, 170});
             roundRect(270, 112, 420, 310, 10, {15, 25, 34, 248});
@@ -756,22 +763,32 @@ if (oledOff) {
         }
     }
 
+    auto drawConfirm = [&](const char *title, const std::string &name, const char *note,
+                           const std::string &yes, const char *no) {
+        rect(0, 0, screenWidth, screenHeight, {0, 0, 0, 170});
+        roundRect(245, 165, 470, 210, 14, {18, 29, 40, 255});
+        text(270, 186, title, 23, {245, 249, 252, 255}, true);
+        text(270, 228, fitTextToWidth(name, 16, 420), 16, {220, 231, 240, 235});
+        text(270, 258, note, 15, {190, 207, 220, 220});
+        buttonIcon(1, 300, 326, 18);
+        text(325, 326, yes, 16, {245, 249, 252, 255});
+        buttonIcon(4, 480, 326, 18);
+        text(505, 326, no, 16, {245, 249, 252, 255});
+    };
     if (uninstallConfirm) {
         auto target = std::find_if(apps.begin(), apps.end(),
                                    [&](const App &app) { return app.id == configureId; });
-        rect(0, 0, screenWidth, screenHeight, {0, 0, 0, 170});
-        roundRect(245, 165, 470, 210, 14, {18, 29, 40, 255});
-        text(270, 186, russianUi ? "Удалить приложение?" : "Delete application?", 23,
-             {245, 249, 252, 255}, true);
-        text(270, 228, target == apps.end() ? "" : fitTextToWidth(displayAppTitle(*target), 16, 420),
-             16, {220, 231, 240, 235});
-        text(270, 258, russianUi ? "Отменить нельзя. Сохранения могут удалиться."
-                                 : "Cannot be undone. Saves may be deleted.", 15, {190, 207, 220, 220});
-        buttonIcon(1, 300, 326, 18);
-        text(325, 326, russianUi ? "Удалить" : "Delete", 16, {245, 249, 252, 255});
-        buttonIcon(4, 480, 326, 18);
-        text(505, 326, russianUi ? "Отмена" : "Cancel", 16, {245, 249, 252, 255});
+        drawConfirm(russianUi ? "Удалить приложение?" : "Delete application?",
+                    target == apps.end() ? "" : displayAppTitle(*target),
+                    russianUi ? "Отменить нельзя. Сохранения могут удалиться."
+                              : "Cannot be undone. Saves may be deleted.",
+                    russianUi ? "Удалить" : "Delete", russianUi ? "Отмена" : "Cancel");
     }
+    if (!cancelConfirmId.empty())
+        drawConfirm(russianUi ? "Отменить загрузку?" : "Cancel download?", cancelConfirmTitle,
+                    russianUi ? "Скачанная часть будет удалена."
+                              : "The downloaded part will be deleted.",
+                    tr("Cancel"), russianUi ? "Назад" : "Back");
 
     if (fullResetConfirm) {
         rect(0, 0, screenWidth, screenHeight, {0, 0, 0, 170});

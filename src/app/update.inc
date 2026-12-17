@@ -515,7 +515,7 @@ if (pad) {
     stickY = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
 }
 #endif
-int context = settingsOpen || categoryPicker || configureOpen || uninstallConfirm || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
+int context = settingsOpen || categoryPicker || configureOpen || uninstallConfirm || !cancelConfirmId.empty() || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
                   ? 0
                   : (storeOpen ? 2 : 1);
 int direction = 0;
@@ -721,6 +721,15 @@ std::vector<std::pair<std::string, bool>> updateResults;
         announce(removed ? "Application deleted" : "Could not delete application");
         redraw = true;
     }
+}
+std::vector<UpdateJob> cancelledJobs;
+if (updates.takeCancelled(cancelledJobs)) {
+    for (const auto &job : cancelledJobs)
+        if (job.storeInstall)
+            removeStoreCard(job.id);
+    storageInfo = readStorageInfo();
+    announce("Download cancelled");
+    redraw = true;
 }
 if (updates.takeCompleted(updateResults)) {
     bool activityUpdated = false;

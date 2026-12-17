@@ -176,6 +176,8 @@ auto handleStoreEvent = [&](const SDL_Event &e, bool &redraw) {
             else if ((k == SDLK_p && storeDownloadState() == 1) ||
                      (k == SDLK_f && storeDownloadState() == 2))
                 storeDownloadAction();
+            else if (k == SDLK_x)
+                cancelStoreDownload();
             else if (k == SDLK_RETURN || k == SDLK_SPACE)
                 installStoreDetail();
         } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
@@ -184,6 +186,8 @@ auto handleStoreEvent = [&](const SDL_Event &e, bool &redraw) {
                 closeStoreDetail();
             } else if (b == SDL_CONTROLLER_BUTTON_Y && storeDownloadState())
                 storeDownloadAction();
+            else if (b == SDL_CONTROLLER_BUTTON_X)
+                cancelStoreDownload();
             else if (b == SDL_CONTROLLER_BUTTON_A)
                 installStoreDetail();
             else if (b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER ||
@@ -209,6 +213,9 @@ auto handleStoreEvent = [&](const SDL_Event &e, bool &redraw) {
                     x < footer.download + 25 + textWidth(storeDownloadState() == 1
                         ? tr("Pause download") : tr("Resume download"), 15))
                     storeDownloadAction();
+                else if (footer.cancel >= 0 && x >= footer.cancel &&
+                         x < footer.cancel + 25 + textWidth(tr("Cancel"), 15))
+                    cancelStoreDownload();
                 else if (x >= footer.back &&
                     x < footer.back + 25 + textWidth(russianUi ? "Назад" : "Back", 15))
                     closeStoreDetail();
@@ -417,6 +424,8 @@ auto handleLibraryEvent = [&](const SDL_Event &e, bool &redraw) {
             launch();
         else if (k == SDLK_p)
             pauseSelectedDownload();
+        else if (k == SDLK_x)
+            cancelSelectedDownload();
         else if (k == SDLK_f)
             queueSelectedUpdate();
         else if (k == SDLK_s) {
@@ -439,6 +448,8 @@ auto handleLibraryEvent = [&](const SDL_Event &e, bool &redraw) {
             padRepeat.press(1, SDL_GetTicks());
         } else if (b == SDL_CONTROLLER_BUTTON_A)
             launch();
+        else if (b == SDL_CONTROLLER_BUTTON_B)
+            cancelSelectedDownload();
         else if (b == SDL_CONTROLLER_BUTTON_Y) {
             const UpdateProgress progress = updates.snapshot();
             if (!visible.empty() && progress.id == apps[visible[selected]].id && progress.phase == 1)
@@ -482,7 +493,11 @@ auto handleLibraryEvent = [&](const SDL_Event &e, bool &redraw) {
                                                             ? tr("Install")
                                                             : tr("Update"))))
                 : "";
-        if (my >= 495 && my < 525 && index >= 0 && updates.isManuallyPaused(apps[index].id) &&
+        const int cancelX = cancelPromptX(index, clickProgress);
+        if (my >= 495 && my < 525 && cancelX >= 0 && mx >= cancelX &&
+            mx < cancelX + 25 + textWidth(tr("Cancel"), 15)) {
+            cancelSelectedDownload();
+        } else if (my >= 495 && my < 525 && index >= 0 && updates.isManuallyPaused(apps[index].id) &&
             mx >= 50 && mx < 75 + textWidth(tr("Resume download"), 15)) {
             updates.resumeDownload(apps[index].id);
         } else if (my >= 495 && my < 525 && index >= 0 &&
@@ -530,24 +545,24 @@ auto handleLibraryEvent = [&](const SDL_Event &e, bool &redraw) {
     }
 };
 
-// Подтверждаем треугольником: второе нажатие X после выбора пункта не должно удалять приложение.
-auto handleUninstallEvent = [&](const SDL_Event &e) {
+// Подтверждаем треугольником: повторное нажатие кнопки, открывшей окно, ничего не удаляет.
+auto handleConfirmEvent = [&](const SDL_Event &e, auto confirm, auto close) {
     if (e.type == SDL_KEYDOWN && !e.key.repeat) {
         if (e.key.keysym.sym == SDLK_y)
-            confirmUninstall();
+            confirm();
         else if (e.key.keysym.sym == SDLK_ESCAPE)
-            uninstallConfirm = false;
+            close();
     } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
         if (e.cbutton.button == SDL_CONTROLLER_BUTTON_Y)
-            confirmUninstall();
+            confirm();
         else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_B)
-            uninstallConfirm = false;
+            close();
     } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT &&
                e.button.y >= 310 && e.button.y <= 365) {
         if (e.button.x >= 270 && e.button.x < 480)
-            confirmUninstall();
+            confirm();
         else if (e.button.x >= 480 && e.button.x <= 690)
-            uninstallConfirm = false;
+            close();
     }
 };
 
@@ -659,8 +674,10 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
     redraw = true;
     if (physicalInput)
         lastInput = SDL_GetTicks();
-    if (uninstallConfirm)
-        handleUninstallEvent(e);
+    if (!cancelConfirmId.empty())
+        handleConfirmEvent(e, confirmCancelDownload, [&] { cancelConfirmId.clear(); });
+    else if (uninstallConfirm)
+        handleConfirmEvent(e, confirmUninstall, [&] { uninstallConfirm = false; });
     else if (configureOpen || renameOpen)
         handleConfigureEvent(e);
     else if (settingsOpen)

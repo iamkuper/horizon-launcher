@@ -227,11 +227,11 @@ static sqlite3 *openTrophyDb(const char *copyPath) {
         sceIoClose(in);
         return nullptr;
     }
-    uint8_t buf[32768];
+    std::vector<uint8_t> buf(32768);
     int n = 0;
     bool ok = true;
-    while ((n = sceIoRead(in, buf, sizeof(buf))) > 0)
-        if (sceIoWrite(out, buf, n) != n) {
+    while ((n = sceIoRead(in, buf.data(), buf.size())) > 0)
+        if (sceIoWrite(out, buf.data(), n) != n) {
             ok = false;
             break;
         }
@@ -266,15 +266,10 @@ static bool trophyCommId(const std::string &titleId, std::string &out) {
     return found;
 }
 // Получает число открытых трофеев и сведения о последнем трофее.
-static TrophyInfo trophyInfoFor(const App &app) {
-    static std::map<std::string, TrophyInfo> cache;
-    static std::set<std::string> checked;
+static TrophyInfo readTrophyInfo(const std::string &titleId) {
     TrophyInfo none;
-    if (app.isVpk || appCategory(app) == 5 || checked.count(app.id))
-        return cache.count(app.id) ? cache[app.id] : none;
-    checked.insert(app.id);
     std::string commid;
-    if (!trophyCommId(app.id, commid))
+    if (!trophyCommId(titleId, commid))
         return none;
     sqlite3 *db = openTrophyDb(HORIZON_DATA_DIR "/trophy.db.copy");
     if (!db)
@@ -309,17 +304,86 @@ static TrophyInfo trophyInfoFor(const App &app) {
         }
         sqlite3_finalize(st);
     }
-    if (found) {
-        cache[app.id] = info;
-        return info;
-    }
-    return none;
+    return found ? info : none;
 }
 #else
-static TrophyInfo trophyInfoFor(const App &) {
-    return {};
+static TrophyInfo (*testTrophies)(const std::string &) = nullptr;
+static TrophyInfo readTrophyInfo(const std::string &titleId) {
+    return testTrophies ? testTrophies(titleId) : TrophyInfo{};
 }
 #endif
+// Читает трофеи в фоне: первое обращение копирует базу, а это заметно на карте памяти.
+// Пока сведений нет, get возвращает пустой результат.
+struct TrophyLoader {
+    SDL_mutex *mutex = nullptr;
+    SDL_cond *cond = nullptr;
+    SDL_Thread *thread = nullptr;
+    bool stop = false;
+    std::vector<std::string> jobs;
+    std::set<std::string> requested;
+    std::map<std::string, TrophyInfo> results;
+    static int run(void *data) {
+        auto *self = (TrophyLoader *)data;
+        SDL_LockMutex(self->mutex);
+        for (;;) {
+            while (!self->stop && self->jobs.empty())
+                SDL_CondWait(self->cond, self->mutex);
+            if (self->stop)
+                break;
+            // Последний запрос относится к игре, которая выбрана сейчас.
+            std::string id = std::move(self->jobs.back());
+            self->jobs.pop_back();
+            SDL_UnlockMutex(self->mutex);
+            TrophyInfo info = readTrophyInfo(id);
+            SDL_LockMutex(self->mutex);
+            if (info.total > 0) {
+                self->results[id] = std::move(info);
+                SDL_Event event{};
+                event.type = SDL_USEREVENT;
+                SDL_PushEvent(&event);
+            }
+        }
+        SDL_UnlockMutex(self->mutex);
+        return 0;
+    }
+    bool start() {
+        mutex = SDL_CreateMutex();
+        cond = SDL_CreateCond();
+        // SQLite не хватает стандартных 64 КБ стека потока Vita.
+        if (mutex && cond)
+            thread = SDL_CreateThreadWithStackSize(run, "trophies", 256 * 1024, this);
+        return thread != nullptr;
+    }
+    TrophyInfo get(const App &app) {
+        if (!thread || app.isVpk || appCategory(app) == 5)
+            return {};
+        SDL_LockMutex(mutex);
+        if (requested.insert(app.id).second) {
+            jobs.push_back(app.id);
+            SDL_CondSignal(cond);
+        }
+        auto it = results.find(app.id);
+        TrophyInfo info = it == results.end() ? TrophyInfo{} : it->second;
+        SDL_UnlockMutex(mutex);
+        return info;
+    }
+    void close() {
+        if (thread) {
+            SDL_LockMutex(mutex);
+            stop = true;
+            SDL_CondSignal(cond);
+            SDL_UnlockMutex(mutex);
+            SDL_WaitThread(thread, nullptr);
+            thread = nullptr;
+        }
+        if (cond)
+            SDL_DestroyCond(cond);
+        if (mutex)
+            SDL_DestroyMutex(mutex);
+        cond = nullptr;
+        mutex = nullptr;
+    }
+};
 // Выбирает идентификатор, по которому следует искать метаданные приложения.
 static const std::string &metadataId(const App &app) {
     return app.isVpk && !app.packageTitleId.empty() ? app.packageTitleId : app.id;

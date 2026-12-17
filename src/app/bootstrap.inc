@@ -532,6 +532,8 @@ bool pausedDownloadsRestored = false;
 SelfRelease selfRelease = readSelfRelease(selfReleasePath);
 SelfUpdateCheck selfUpdateCheck;
 Uninstaller uninstaller;
+TrophyLoader trophyLoader;
+trophyLoader.start();
 Uint32 nextSelfCheckAt = 0;
 bool selfPackageReady = selfUpdateAvailable(selfRelease) &&
                         UpdateService::fileSize(UpdateService::selfPackagePath(selfRelease.version)) > 0;
@@ -778,6 +780,38 @@ auto footerPositions = [&](int index, const UpdateProgress *frameProgress = null
     }
     return std::array<int, 3>{action, cursor, cursor + 25 + textWidth(tr("Move"), 15) + 34};
 };
+// Положение подсказки отмены в библиотеке или -1, если отменять нечего.
+auto cancelPromptX = [&](int index, const UpdateProgress &p) {
+    if (index < 0 || !updates.canCancel(apps[index].id))
+        return -1;
+    const std::string &id = apps[index].id;
+    if (updates.isManuallyPaused(id))
+        return 50 + 25 + textWidth(tr("Resume download"), 15) + 34;
+    if (p.id == id && p.phase == 1)
+        return downloadPauseX(p) + 25 + textWidth(tr("Pause download"), 15) + 34;
+    if (!updates.isQueued(id))
+        return -1;
+    return footerPositions(index, &p)[2] + 25 + textWidth(tr("Configure"), 15) + 34;
+};
+// Загрузка, для которой открыто подтверждение отмены.
+std::string cancelConfirmId, cancelConfirmTitle;
+auto askCancelDownload = [&](const std::string &id, const std::string &title) {
+    if (!updates.canCancel(id))
+        return;
+    cancelConfirmId = id;
+    cancelConfirmTitle = title;
+};
+auto cancelSelectedDownload = [&]() {
+    if (visible.empty())
+        return;
+    const App &a = apps[visible[selected]];
+    askCancelDownload(a.id, displayAppTitle(a));
+};
+auto confirmCancelDownload = [&]() {
+    if (!updates.cancelDownload(cancelConfirmId))
+        announce("Could not cancel download");
+    cancelConfirmId.clear();
+};
 
 if (needAsyncScan) {
     libLoader.request(library, effectiveCachePath, false);
@@ -904,7 +938,7 @@ auto storeInstallLabel = [&]() {
     return tr(storeSpaceLow() ? "Not enough space" : "Install");
 };
 struct StoreFooterLayout {
-    int install = -1, download = -1, gallery = -1, back = 50;
+    int install = -1, download = -1, cancel = -1, gallery = -1, back = 50;
 };
 auto storeDownloadState = [&]() {
     if (storeDetail < 0 || storeDetail >= (int)storeReleases.size())
@@ -924,6 +958,11 @@ auto storeDownloadAction = [&]() {
     else
         updates.pauseDownload(id);
 };
+auto cancelStoreDownload = [&]() {
+    if (storeDetail >= 0 && storeDetail < (int)storeReleases.size())
+        askCancelDownload(UpdateService::storeJobId(storeReleases[storeDetail].id),
+                          storeReleases[storeDetail].title);
+};
 auto storeFooterLayout = [&]() {
     StoreFooterLayout layout;
     int x = 50;
@@ -931,6 +970,11 @@ auto storeFooterLayout = [&]() {
     if (downloadState) {
         layout.download = x;
         x += 25 + textWidth(downloadState == 1 ? tr("Pause download") : tr("Resume download"), 15) + 30;
+    }
+    if (storeDetail >= 0 &&
+        updates.canCancel(UpdateService::storeJobId(storeReleases[storeDetail].id))) {
+        layout.cancel = x;
+        x += 25 + textWidth(tr("Cancel"), 15) + 30;
     }
     bool canInstall =
         storeDetail >= 0 &&
@@ -948,6 +992,30 @@ auto storeFooterLayout = [&]() {
     }
     layout.back = x;
     return layout;
+};
+// Убирает карточку отмененной загрузки магазина.
+auto removeStoreCard = [&](const std::string &id) {
+    storePendingCards.erase(id);
+    auto it = std::find_if(apps.begin(), apps.end(), [&](const App &a) { return a.id == id; });
+    if (it == apps.end())
+        return;
+    // Фоновый поток обложек обращается к карточкам по индексу.
+    if (coverAsync) {
+        coverLoader.pauseAndWait();
+        coverLoader.clear();
+        coverLoader.resume();
+    }
+    apps.erase(it);
+    coverAtlas.init(apps.size());
+    iconChecked.assign(apps.size(), false);
+    cardScales.assign(apps.size(), .85f);
+    diskPrewarmed.assign(apps.size(), false);
+    recountPrewarm();
+    cardPositions.clear();
+    cardSides.clear();
+    if (launchHistory.erase(id))
+        saveHistory(historyPath, launchHistory);
+    refresh(true);
 };
 // Добавляет в библиотеку карточку задания магазина.
 auto trackStoreJob = [&](const UpdateJob &job, const std::string &description) {
