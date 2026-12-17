@@ -5,7 +5,7 @@
 struct GameMenu {
     enum Item { resume, closeGame, itemCount };
     static constexpr Uint8 shade = 217; // 85% от 255.
-    static constexpr int coverSize = 128, itemW = 320, itemH = 46, itemGap = 6;
+    static constexpr int coverSize = 128, coverRadius = 5, itemW = 320, itemH = 46, itemGap = 6;
 
     // Загрузка, которая идет прямо сейчас. С пустым названием не рисуется.
     struct Download {
@@ -23,6 +23,35 @@ struct GameMenu {
             return std::to_string(minutes) + m;
         return std::to_string(hours) + h +
                (minutes % 60 ? " " + std::to_string(minutes % 60) + m : "");
+    }
+
+    // Делает углы обложки прозрачными со сглаживанием. Забирает исходную картинку.
+    static SDL_Surface *roundedCover(SDL_Surface *source) {
+        if (!source)
+            return nullptr;
+        SDL_Surface *image = SDL_ConvertSurfaceFormat(source, SDL_PIXELFORMAT_ARGB8888, 0);
+        SDL_FreeSurface(source);
+        if (!image)
+            return nullptr;
+        const float radius = coverRadius * image->w / (float)coverSize;
+        const int corner = (int)std::ceil(radius);
+        auto fade = [&](int x, int y, float coverage) {
+            Uint32 &pixel = *(Uint32 *)((Uint8 *)image->pixels + y * image->pitch + x * 4);
+            pixel = (pixel & 0xFFFFFFu) | ((Uint32)std::round((pixel >> 24) * coverage) << 24);
+        };
+        for (int y = 0; y < corner; ++y)
+            for (int x = 0; x < corner; ++x) {
+                const float dx = std::max(0.f, radius - x - .5f), dy = std::max(0.f, radius - y - .5f);
+                const float coverage =
+                    std::clamp(radius + .5f - std::sqrt(dx * dx + dy * dy), 0.f, 1.f);
+                const int right = image->w - 1 - x, bottom = image->h - 1 - y;
+                fade(x, y, coverage);
+                fade(right, y, coverage);
+                fade(x, bottom, coverage);
+                fade(right, bottom, coverage);
+            }
+        SDL_SetSurfaceBlendMode(image, SDL_BLENDMODE_BLEND);
+        return image;
     }
 
     static void drawDownload(const Download &item) {
@@ -69,7 +98,7 @@ struct GameMenu {
         if (cover)
             SDL_RenderCopy(renderer, cover, nullptr, &box);
         else
-            rect(box.x, box.y, box.w, box.h, {40, 52, 64, 255});
+            roundRect(box.x, box.y, box.w, box.h, coverRadius, {40, 52, 64, 255});
         centered(244, fitTextToWidth(title, 24, 760), 24, {245, 249, 252, 255}, true);
         centered(280, (russianUi ? "Время в игре: " : "Playing for ") + duration(playedSeconds), 15,
                  {220, 232, 242, 190});

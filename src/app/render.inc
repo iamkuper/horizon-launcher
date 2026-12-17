@@ -1057,11 +1057,16 @@ if (!menuBackdrop.empty()) {
         };
         game = load(SDL_LoadBMP(menuBackdrop.c_str()));
         if (app != apps.end())
-            cover = load(decodeCoverSurface(*app));
+            cover = load(GameMenu::roundedCover(decodeCoverSurface(*app)));
     }
     SDL_RenderCopy(renderer, game, nullptr, nullptr);
+    // На Mac нет данных о Wi-Fi, поэтому показываем пример сигнала.
+    DeviceStatus sample = deviceStatus;
+    sample.airplaneMode = false;
+    sample.network = 1;
+    sample.wifiPercent = 75;
     GameMenu::draw(app == apps.end() ? menuGame : displayAppTitle(*app), cover, menuItem, 85 * 60,
-                    deviceStatus,
+                    sample,
                     menuDownload ? GameMenu::Download{"Need for Speed: Most Wanted", 734003200u,
                                                       1748000000u, 2.4 * 1024 * 1024}
                                  : GameMenu::Download{});
