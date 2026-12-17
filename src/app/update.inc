@@ -335,9 +335,9 @@ if (testControls && frame >= 1 && frame <= 3) {
 }
 
 #ifdef __vita__
-// Короткое нажатие PS ловит плагин. Без него вызов возвращает ошибку, а PS открывает LiveArea.
+// Короткое нажатие PS ловит плагин. Без него PS открывает LiveArea.
 // Опрос также сообщает плагину, что Horizon отвечает: иначе тот вернет кнопку системе.
-if (horizonHomePoll() == 1) {
+if (homePlugin && horizonHomePoll() == 1) {
     startupLog.mark("ps.home");
     SDL_Event key{};
     key.type = SDL_KEYDOWN;

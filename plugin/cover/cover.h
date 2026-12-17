@@ -29,4 +29,11 @@ int horizonHomeListen(int pid, int listen);
 // Horizon вызывает перед запуском игры: LiveArea скрыта до ее первых кадров, но не дольше limitMs.
 // 0 отменяет, если запуск не удался.
 int horizonLaunchCover(int limitMs);
+
+// Подключен ли вызов. Если модуля ядра нет или он прежний, обращение к его функции роняет приложение,
+// поэтому сначала ищем в ней команду системного вызова: movw r12, #номер; svc 0; bx lr.
+static inline int horizonLinked(const void *function) {
+    const volatile unsigned *code = (const volatile unsigned *)((unsigned long)function & ~3ul);
+    return code[1] == 0xEF000000u;
+}
 #endif

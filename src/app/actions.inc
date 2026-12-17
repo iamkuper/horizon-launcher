@@ -1,4 +1,16 @@
 // Обработчики действий пользователя и запуска приложений.
+#ifdef __vita__
+// Плагины необязательны. Без них PS открывает LiveArea, а игра запускается с обычной анимацией.
+const bool homePlugin = horizonLinked((const void *)horizonHomePoll);
+const bool launchPlugin = horizonLinked((const void *)horizonLaunchCover);
+{
+    const unsigned *code = (const unsigned *)((uintptr_t)horizonHomePoll & ~(uintptr_t)3);
+    char detail[64];
+    std::snprintf(detail, sizeof detail, "home=%d launch=%d code=%08X %08X", homePlugin, launchPlugin,
+                  code[0], code[1]);
+    startupLog.mark("plugins", detail);
+}
+#endif
 // Единая обработка открытия карточки. Магазин открывается внутри лаунчера, пакет передается очереди установки, остальные приложения запускаются через систему.
 // Системное меню может открыться без запуска приложения из Horizon.
 auto pauseDownloadsForSystemUi = [&]() {
@@ -180,14 +192,15 @@ auto launchApp = [&](int index) {
     }
     traceAppTransition("launch.menu.ready", a.id.c_str());
     // Вместо анимации LiveArea показываем черный экран. Системные приложения рисуют иначе, их не трогаем.
-    if (a.id.compare(0, 4, "NPXS") != 0) {
+    if (launchPlugin && a.id.compare(0, 4, "NPXS") != 0) {
         char detail[24];
         std::snprintf(detail, sizeof detail, "%d", horizonLaunchCover(10000));
         traceAppTransition("launch.cover", detail);
     }
     int result = requestAppLaunch(a.id);
     if (result < 0) {
-        horizonLaunchCover(0);
+        if (launchPlugin)
+            horizonLaunchCover(0);
         std::remove(returnMark);
         UpdateService::takeBack();
         updates.resumeAfterLaunchFailure();
@@ -1154,8 +1167,8 @@ auto changeSetting = [&](int direction) {
         lastInput = SDL_GetTicks();
     } else if (row == 29) {
 #ifdef __vita__
-        // Без плагинов запускать Horizon некому: вызов вернет ошибку.
-        if (!settings.startAtBoot && horizonHomePoll() < 0) {
+        // Без плагинов запускать Horizon некому.
+        if (!settings.startAtBoot && !homePlugin) {
             announce(tr("The Horizon Return plugin is required"));
             return;
         }

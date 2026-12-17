@@ -293,6 +293,8 @@ static int work(SceSize size, void *data) {
     BootLogic boot = {0, !exists(BOOT), 0};
     const int cover = coverLoaded();
     note("cover module", cover);
+    const int home = cover && horizonLinked((const void *)horizonHomeListen);
+    note("home module", home);
     if (cover)
         menuPrepare();
     SceUID armed = 0;
@@ -306,7 +308,7 @@ static int work(SceSize size, void *data) {
         SceUID gamePid, horizonPid;
         int gameApp = 0;
         if (look(game, &in, &gamePid, &gameApp, &horizonPid)) {
-            if (cover)
+            if (home)
                 homeStep(in.game ? 0 : horizonPid); // Замок PS общий, меню игры важнее.
             if (!boot.done) {
                 in.cancel = skipHeld();
@@ -363,7 +365,7 @@ static int work(SceSize size, void *data) {
                                                             : 500 * 1000);
     }
     menuUnlock();
-    if (cover)
+    if (home)
         homeStep(0);
     if (armed)
         horizonCoverOff();
@@ -387,7 +389,7 @@ int module_start(SceSize size, const void *data) {
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     sceIoMkdir(FOLDER, 0777);
-    writeFile(LOG, "Horizon Return 9\n", SCE_O_TRUNC);
+    writeFile(LOG, "Horizon Return 10\n", SCE_O_TRUNC);
     writeFile(STARTING, "1", SCE_O_TRUNC);
     // Без защитного файла не работаем.
     if (!exists(STARTING))
