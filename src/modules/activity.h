@@ -206,6 +206,64 @@ static void sortRecent(std::vector<int> &visible, const std::vector<App> &apps,
         visible[i] = entries[i].index;
     pinStore(visible, apps, category);
 }
+// Порядок карточек. Числа сохраняются в настройках, поэтому менять их нельзя.
+enum LibraryOrder { sortByActivity = 0, sortByName = 1, sortByPlayTime = 2, sortByNewest = 3 };
+// Приводит латиницу и кириллицу к одному регистру, «ё» сравнивается как «е».
+static std::string foldTitle(const std::string &title) {
+    std::string out;
+    out.reserve(title.size());
+    for (size_t i = 0; i < title.size(); ++i) {
+        unsigned char c = (unsigned char)title[i];
+        unsigned char next = i + 1 < title.size() ? (unsigned char)title[i + 1] : 0;
+        if ((c == 0xD0 && next == 0x81) || (c == 0xD1 && next == 0x91))
+            out += "\xD0\xB5", ++i;
+        else if (c == 0xD0 && next >= 0x90 && next <= 0x9F)
+            out += '\xD0', out += (char)(next + 0x20), ++i;
+        else if (c == 0xD0 && next >= 0xA0 && next <= 0xAF)
+            out += '\xD1', out += (char)(next - 0x20), ++i;
+        else
+            out += c < 0x80 ? (char)std::tolower(c) : (char)c;
+    }
+    return out;
+}
+// Упорядочивает карточки по настройке. При равных значениях сохраняется порядок по активности.
+static void sortLibrary(std::vector<int> &visible, const std::vector<App> &apps,
+                        const LaunchHistory &history, const PlayTimeMap &playTimes,
+                        const std::map<std::string, std::string> &customNames, int order,
+                        int category) {
+    sortRecent(visible, apps, history, category);
+    if (order == sortByActivity)
+        return;
+    struct SortEntry {
+        int index;
+        std::string name;
+        int64_t value;
+    };
+    std::vector<SortEntry> entries;
+    entries.reserve(visible.size());
+    for (int index : visible) {
+        const App &app = apps[index];
+        SortEntry entry{index, {}, 0};
+        if (order == sortByName) {
+            auto custom = customNames.find(app.id);
+            entry.name = foldTitle(custom == customNames.end() ? app.title : custom->second);
+        } else if (order == sortByPlayTime) {
+            auto played = playTimes.find(app.id);
+            entry.value = played == playTimes.end() ? 0 : (int64_t)played->second;
+        } else {
+            // У VPK нет папки приложения, поэтому берем время появления в библиотеке.
+            auto seen = app.isVpk ? history.find(app.id) : history.end();
+            entry.value = seen != history.end() ? seen->second.timestamp : app.dirMtime;
+        }
+        entries.push_back(std::move(entry));
+    }
+    std::stable_sort(entries.begin(), entries.end(), [](const SortEntry &a, const SortEntry &b) {
+        return a.value != b.value ? a.value > b.value : a.name < b.name;
+    });
+    for (size_t i = 0; i < entries.size(); ++i)
+        visible[i] = entries[i].index;
+    pinStore(visible, apps, category);
+}
 // Сохраняет ручные изменения категорий в локальный файл.
 static bool saveCategories(const std::string &path, const std::map<std::string, int> &entries) {
     std::string temporary = path + ".tmp";

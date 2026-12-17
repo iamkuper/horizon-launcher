@@ -91,6 +91,10 @@ if (!redraw) {
     if (ftpPackageScanAt && !SDL_TICKS_PASSED(now, ftpPackageScanAt))
         limitWait(ftpPackageScanAt);
 #endif
+    if (updatesWorking && !screenDimmed)
+        limitWait(lastPresent + updatesRedrawMs);
+    else if (updates.busy())
+        limitWait(now + 500u);
     if (bgTask.active && !screenDimmed)
         limitWait(now + (33 - now % 33));
     if (!screenDimmed && dimDelay)

@@ -461,8 +461,21 @@ static bool setCurlCaBundle(CURL *curl, std::vector<char> &bundle) {
 }
 #endif
 
+// Извлекает метку версии из строки заголовка ответа.
+static bool parseEtagHeader(const std::string &line, std::string &out) {
+    static const char name[] = "etag:";
+    for (size_t i = 0; i < 5; ++i)
+        if (i >= line.size() || std::tolower((unsigned char)line[i]) != name[i])
+            return false;
+    size_t begin = line.find_first_not_of(" \t", 5), end = line.find_last_not_of(" \t\r\n");
+    out = begin == std::string::npos || end < begin ? "" : line.substr(begin, end - begin + 1);
+    return true;
+}
+
+// etag: на входе метка сохраненной копии или пустая строка, на выходе метка нового ответа.
+// Если копия не устарела, сервер отвечает 304 без тела, а функция возвращает false.
 static bool httpGetJson(const std::string &url, std::string &outBody, long &outHttpCode,
-                        int timeoutSeconds = 0) {
+                        int timeoutSeconds = 0, std::string *etag = nullptr) {
     PerformanceScope perfScope("network.http");
     if (timeoutSeconds <= 0) {
 #ifdef __vita__
@@ -475,17 +488,20 @@ static bool httpGetJson(const std::string &url, std::string &outBody, long &outH
     outHttpCode = 0;
 #ifndef __vita__
     // Читаем ответ curl как байты: изображения могут содержать нулевые байты.
-    std::string quoted = "'";
-    for (char c : url) {
-        if (c == '\'')
-            quoted += "'\\''";
-        else
-            quoted += c;
-    }
-    quoted += "'";
-    std::string cmd = "curl -fsSL --connect-timeout 4 --max-time " +
-                      std::to_string(std::max(1, timeoutSeconds)) + " -w '\\n%{http_code}' " +
-                      quoted;
+    auto quote = [](const std::string &value) {
+        std::string quoted = "'";
+        for (char c : value) {
+            if (c == '\'')
+                quoted += "'\\''";
+            else
+                quoted += c;
+        }
+        return quoted + "'";
+    };
+    std::string cmd = "curl -fsSL --compressed --connect-timeout 4 --max-time " +
+                      std::to_string(std::max(1, timeoutSeconds)) +
+                      (etag && !etag->empty() ? " -H " + quote("If-None-Match: " + *etag) : "") +
+                      " -w '\\n%{http_code} %header{etag}' " + quote(url);
     FILE *pipe = popen(cmd.c_str(), "r");
     if (!pipe)
         return false;
@@ -500,7 +516,11 @@ static bool httpGetJson(const std::string &url, std::string &outBody, long &outH
     size_t nl = raw.find_last_of('\n');
     if (nl == std::string::npos)
         return false;
-    outHttpCode = std::strtol(raw.substr(nl + 1).c_str(), nullptr, 10);
+    outHttpCode = std::strtol(raw.c_str() + nl + 1, nullptr, 10);
+    if (etag && outHttpCode == 200) {
+        size_t space = raw.find(' ', nl);
+        *etag = space == std::string::npos ? "" : raw.substr(space + 1);
+    }
     outBody = raw.substr(0, nl);
     return outHttpCode == 200;
 #else
@@ -533,6 +553,27 @@ static bool httpGetJson(const std::string &url, std::string &outBody, long &outH
         return false;
     }
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    // Пустая строка разрешает все сжатия, с которыми собрана libcurl.
+    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
+    std::string newEtag;
+    curl_slist *headers = nullptr;
+    if (etag) {
+        if (!etag->empty())
+            headers = curl_slist_append(nullptr, ("If-None-Match: " + *etag).c_str());
+        if (headers)
+            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        auto readHeader = [](char *data, size_t size, size_t count, void *opaque) -> size_t {
+            std::string line(data, size * count);
+            auto &out = *(std::string *)opaque;
+            if (line.rfind("HTTP/", 0) == 0)
+                out.clear(); // Новый ответ после перенаправления.
+            else
+                parseEtagHeader(line, out);
+            return size * count;
+        };
+        curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, +readHeader);
+        curl_easy_setopt(curl, CURLOPT_HEADERDATA, &newEtag);
+    }
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "HorizonDash/" HORIZON_VERSION);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
@@ -550,6 +591,7 @@ static bool httpGetJson(const std::string &url, std::string &outBody, long &outH
                       (int)writeDataResult);
         startupMark("curl.write_callback.setup_failed", detail);
         curl_easy_cleanup(curl);
+        curl_slist_free_all(headers);
         return false;
     }
     CURLcode result = curl_easy_perform(curl);
@@ -560,6 +602,9 @@ static bool httpGetJson(const std::string &url, std::string &outBody, long &outH
                   (unsigned)outBody.size(), buffer.tooLarge ? 1 : 0);
     startupMark("curl.request.result", detail);
     curl_easy_cleanup(curl);
+    curl_slist_free_all(headers);
+    if (etag && outHttpCode == 200)
+        *etag = newEtag;
     return result == CURLE_OK && outHttpCode == 200 && !buffer.tooLarge;
 #endif
 }
@@ -1017,6 +1062,29 @@ static bool saveStoreCatalogCache(const std::string &path, const std::vector<Sto
     std::remove(path.c_str());
     return std::rename(tmp.c_str(), path.c_str()) == 0;
 }
+// Метка версии каталога хранится рядом с ним. Она действует только для той же сборки Horizon
+// и нетронутого файла каталога, иначе каталог нужно скачать заново.
+static std::string storeCatalogEtagKey(const std::string &path) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    std::streamoff size = f ? (std::streamoff)f.tellg() : 0;
+    return size > 0 ? std::string(HORIZON_VERSION) + " " + std::to_string((long long)size) : "";
+}
+static std::string readStoreCatalogEtag(const std::string &path) {
+    std::ifstream f(path + ".etag");
+    std::string key, etag;
+    if (!std::getline(f, key) || !std::getline(f, etag) || key.empty() ||
+        key != storeCatalogEtagKey(path))
+        return "";
+    return etag;
+}
+static void writeStoreCatalogEtag(const std::string &path, const std::string &etag) {
+    std::string key = storeCatalogEtagKey(path);
+    if (etag.empty() || key.empty()) {
+        std::remove((path + ".etag").c_str());
+        return;
+    }
+    std::ofstream(path + ".etag", std::ios::trunc) << key << '\n' << etag << '\n';
+}
 // Фоновая синхронизация каталога. Интерфейс забирает готовый результат через take.
 struct StoreCatalogSync {
     SDL_mutex *mutex = nullptr;
@@ -1029,12 +1097,16 @@ struct StoreCatalogSync {
         auto *self = (StoreCatalogSync *)data;
         std::string json;
         long code = 0;
+        std::string etag = readStoreCatalogEtag(self->cachePath);
         bool ok = httpGetJson(
             "https://raw.githubusercontent.com/VegettoSan/PSVitaAlive/main/catalog.json?psva_refresh=1797376975448-1",
-            json, code);
+            json, code, 0, &etag);
         auto rows = ok ? parsePsvitaAliveStoreCatalog(json) : std::vector<StoreRelease>{};
         bool saved = !rows.empty() && saveStoreCatalogCache(self->cachePath, rows);
+        if (saved)
+            writeStoreCatalogEtag(self->cachePath, etag);
         startupMark(saved ? "store.catalog.cache.updated"
+                    : code == 304 ? "store.catalog.not_modified"
                           : (rows.empty() ? "store.catalog.request.failed"
                                           : "store.catalog.cache.save_failed"));
         SDL_LockMutex(self->mutex);
@@ -1236,6 +1308,9 @@ struct StoreIconLoader {
     std::vector<Job> jobs;
     std::vector<Ready> ready;
     std::set<std::string> pending;
+    // После неудачи не запрашиваем изображение повторно до указанного времени.
+    static constexpr Uint32 retryDelayMs = 30000;
+    std::unordered_map<std::string, Uint32> retryAt;
     // Загружает и декодирует изображения вне потока отрисовки.
     static int run(void *data) {
         auto *self = (StoreIconLoader *)data;
@@ -1274,7 +1349,8 @@ struct StoreIconLoader {
                 } else
                     rgba.clear();
             }
-            if (!rgba.empty()) {
+            const bool failed = rgba.empty();
+            if (!failed) {
                 SDL_LockMutex(self->mutex);
                 if (!self->stop) {
                     if (self->ready.size() >= 18)
@@ -1288,6 +1364,10 @@ struct StoreIconLoader {
             }
             SDL_LockMutex(self->mutex);
             self->pending.erase(job.path);
+            if (failed)
+                self->retryAt[job.path] = SDL_GetTicks() + retryDelayMs;
+            else
+                self->retryAt.erase(job.path);
             SDL_UnlockMutex(self->mutex);
         }
         return 0;
@@ -1312,7 +1392,9 @@ struct StoreIconLoader {
         SDL_LockMutex(mutex);
         bool alreadyReady =
             std::any_of(ready.begin(), ready.end(), [&](const Ready &r) { return r.path == path; });
-        if (!pending.count(path) && !alreadyReady) {
+        auto retry = retryAt.find(path);
+        bool waiting = retry != retryAt.end() && !SDL_TICKS_PASSED(SDL_GetTicks(), retry->second);
+        if (!waiting && !pending.count(path) && !alreadyReady) {
             if (jobs.size() >= 512) {
                 pending.erase(jobs.back().path);
                 jobs.pop_back();

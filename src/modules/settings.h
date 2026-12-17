@@ -5,7 +5,7 @@
 static constexpr int settingsCount = 12;
 static constexpr int menuRows = 16;
 struct Settings {
-    int values[settingsCount] = {1, 1, 1, 1, 1, 2, 2, 0, 1, 1, 1, 0};
+    int values[settingsCount] = {1, 0, 1, 1, 1, 2, 2, 0, 1, 1, 1, 0};
     int hideSystemApps = 0, ftpIdleTimeout = 5, fpsLimit = 1, hideEmptyCategories = 1,
         autoDownloadUpdates = 0, autoInstallUpdates = 0;
 };
@@ -34,7 +34,7 @@ static Settings defaultSettings() {
 }
 
 static const char *settingKeys[] = {
-    "start_category", "recent_sort",    "animations",         "descriptions",
+    "start_category", "library_sort",   "animations",         "descriptions",
     "profile",        "dim_delay",      "dim_strength",       "auto_sleep",
     "ftp_auto",       "transfer_speed", "charging_animation", "language"};
 static const char *settingNames[] = {"Start category",
@@ -53,7 +53,7 @@ static const char *settingNames[] = {"Start category",
                                      "Restart Horizon",
                                      "About Horizon",
                                      "Version"};
-static const int settingCounts[] = {6, 2, 2, 2, 2, 5, 6, 6, 2, 2, 2, 2};
+static const int settingCounts[] = {6, 4, 2, 2, 2, 5, 6, 6, 2, 2, 2, 2};
 static constexpr int localSettingCount = 25;
 static const char *localSettingNames[] = {"Hide system applications",
                                           "FTP idle timeout",
@@ -70,13 +70,13 @@ struct SettingGroup {
     const int *rows;
     int count;
 };
-static const int settingsLibraryRows[] = {0, 15, 18, 12};
+static const int settingsLibraryRows[] = {0, 1, 15, 18, 12};
 static const int settingsAppearanceRows[] = {2, 3, 4, 11, 17};
 static const int settingsPowerRows[] = {5, 6, 7, 10};
 static const int settingsNetworkRows[] = {8, 16, 22, 23};
 static const int settingsStorageRows[] = {20};
 static const int settingsSystemRows[] = {13, 14, 21, 24};
-static const SettingGroup settingsGroups[] = {{"Library", settingsLibraryRows, 4},
+static const SettingGroup settingsGroups[] = {{"Library", settingsLibraryRows, 5},
                                               {"Screen & Interface", settingsAppearanceRows, 5},
                                               {"Power", settingsPowerRows, 4},
                                               {"Network", settingsNetworkRows, 4},
@@ -173,8 +173,10 @@ static std::string settingValue(const Settings &settings, int row) {
         return formatSystemStorageLabel(readStorageInfo());
     if (row == 0)
         return tabNames[value];
-    if (row == 1)
-        return value ? "Last launch" : "Alphabetical";
+    if (row == 1) {
+        const char *order[] = {"Recent activity", "Alphabetical", "Play time", "Newest first"};
+        return order[value];
+    }
     if (row == 5) {
         const char *delay[] = {"Never", "3 seconds", "10 seconds", "30 seconds", "60 seconds", "5 seconds"};
         return delay[value];

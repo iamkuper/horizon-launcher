@@ -248,7 +248,7 @@ auto closeRename = [&](bool save) {
     else
         names[configureId] = renameDraft;
     if (saveCustomNames(customNamesPath, names))
-        customNames = std::move(names);
+        customNames = std::move(names), refreshActivityOrder();
     else
         announce("Could not save name");
 };

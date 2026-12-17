@@ -704,9 +704,14 @@ if (downloadsRestoreNotBefore && SDL_TICKS_PASSED(SDL_GetTicks(), downloadsResto
     updates.restorePausedDownload();
 }
 
-// Пока очередь работает, обновляем интерфейс для показа прогресса. Завершенные задания забираем отдельно, чтобы пересканировать библиотеку и обновить карточки.
-if (updates.busy())
-    redraw = true;
+// Экран обновляем при изменении очереди, а во время загрузки или установки — 10 раз в секунду.
+// Ожидание повтора после сбоя перерисовки не требует. Завершенные задания забираем отдельно, чтобы пересканировать библиотеку и обновить карточки.
+{
+    size_t state = updates.uiState(updatesWorking);
+    if (state != updatesUiState || (updatesWorking && (Uint32)(now - lastPresent) >= updatesRedrawMs))
+        redraw = true;
+    updatesUiState = state;
+}
 std::vector<std::pair<std::string, bool>> updateResults;
 // После успешной установки переносим иконку в кеш установленного приложения, очищаем временные файлы и обновляем сведения библиотеки.
 {

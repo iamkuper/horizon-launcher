@@ -455,6 +455,67 @@ static void testTrophiesLoadInBackground() {
     testTrophies = nullptr;
 }
 
+// Неудачная картинка не запрашивается снова при каждой перерисовке.
+static void testFailedImageWaits() {
+    StoreIconLoader loader;
+    CHECK(loader.start());
+    const std::string url = "https://127.0.0.1:1/x.png", path = "missing.card";
+    auto idle = [&] {
+        SDL_LockMutex(loader.mutex);
+        bool result = loader.pending.empty();
+        SDL_UnlockMutex(loader.mutex);
+        return result;
+    };
+    loader.request(url, path, "X");
+    CHECK(!idle());
+    CHECK(waitFor(idle));
+    loader.request(url, path, "X");
+    CHECK(idle());
+    SDL_LockMutex(loader.mutex);
+    loader.retryAt[path] = SDL_GetTicks();
+    SDL_UnlockMutex(loader.mutex);
+    loader.request(url, path, "X");
+    CHECK(!idle());
+    CHECK(waitFor(idle));
+    loader.close();
+}
+
+// Ожидание повтора не считается работой и не меняет отпечаток состояния.
+static void testWaitingQueueIsQuiet() {
+    reset();
+    UpdateService s;
+    CHECK(s.start());
+    bool working = true;
+    size_t empty = s.uiState(working);
+    CHECK(!working);
+    CHECK(s.enqueue(app("DEAD00001", "1.1"), false));
+    CHECK(waitFor([&] {
+        SDL_LockMutex(s.mutex);
+        bool waiting = !s.active && s.queue.size() == 1 && s.queue[0].retryAt;
+        SDL_UnlockMutex(s.mutex);
+        return waiting;
+    }));
+    size_t first = s.uiState(working);
+    CHECK(!working && first != empty && s.busy() && s.snapshot().id.empty());
+    SDL_Delay(50);
+    CHECK(s.uiState(working) == first && !working);
+    s.close();
+}
+
+static void testCatalogEtag() {
+    std::string etag;
+    CHECK(parseEtagHeader("ETag: W/\"abc\"\r\n", etag) && etag == "W/\"abc\"");
+    CHECK(!parseEtagHeader("Content-Length: 5\r\n", etag) && etag == "W/\"abc\"");
+    { std::ofstream("catalog.tsv") << "content"; }
+    writeStoreCatalogEtag("catalog.tsv", etag);
+    CHECK(readStoreCatalogEtag("catalog.tsv") == etag);
+    // Измененный или удаленный каталог нужно скачать заново.
+    { std::ofstream("catalog.tsv") << "cut"; }
+    CHECK(readStoreCatalogEtag("catalog.tsv").empty());
+    std::filesystem::remove("catalog.tsv");
+    CHECK(readStoreCatalogEtag("catalog.tsv").empty());
+}
+
 int main() {
     UpdateService::testDownload = fakeDownload;
     UpdateService::testInstall = fakeInstall;
@@ -471,6 +532,9 @@ int main() {
     testUninstallRules();
     testCancel();
     testTrophiesLoadInBackground();
+    testFailedImageWaits();
+    testWaitingQueueIsQuiet();
+    testCatalogEtag();
     testSelfUpdate();
     std::printf("%s\n", failures ? "install queue: FAIL" : "install queue: PASS");
     return failures ? 1 : 0;

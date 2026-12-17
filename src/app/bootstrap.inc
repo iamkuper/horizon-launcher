@@ -95,6 +95,22 @@ if (testHistory) {
     visible = {0, 1, 2, 3};
     sortRecent(visible, apps, history, 0);
     ok = ok && visible == std::vector<int>({0, 1, 2, 3});
+    // Порядок по названию не зависит от регистра, свое название важнее исходного.
+    apps[1].title = "яблоко", apps[2].title = "Арбуз", apps[3].title = "beta";
+    apps[1].dirMtime = 5, apps[2].dirMtime = 9, apps[3].dirMtime = 7;
+    auto sorted = [&](int order, const std::map<std::string, std::string> &names = {}) {
+        visible = {0, 1, 2, 3};
+        sortLibrary(visible, apps, history, {{"GAME00003", 60}, {"GAME00001", 600}}, names, order, 0);
+        return visible;
+    };
+    ok = ok && sorted(sortByActivity) == std::vector<int>({0, 1, 2, 3}) &&
+         sorted(sortByName) == std::vector<int>({0, 3, 2, 1}) &&
+         sorted(sortByName, {{"GAME00001", "Alpha"}}) == std::vector<int>({0, 1, 3, 2}) &&
+         sorted(sortByPlayTime) == std::vector<int>({0, 1, 3, 2}) &&
+         sorted(sortByNewest) == std::vector<int>({0, 2, 3, 1});
+    // Скопированный VPK не имеет даты папки, для него берем время появления.
+    apps[1].isVpk = true, apps[1].dirMtime = 0;
+    ok = ok && sorted(sortByNewest) == std::vector<int>({0, 1, 2, 3});
     fprintf(stderr, "history order: %s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 2;
 }
@@ -373,6 +389,9 @@ std::string storeCheckPath = std::string(storeCatalogPath) + ".checked";
 int64_t lastStoreCheckTime = readMetaCheckTime(storeCheckPath);
 Uint32 networkChecksNotBefore = 0;
 Uint32 downloadsRestoreNotBefore = 0;
+constexpr Uint32 updatesRedrawMs = 100;
+size_t updatesUiState = 0;
+bool updatesWorking = false;
 StoreIconLoader storeIconLoader;
 storeIconLoader.start();
 startupLog.mark("store.catalog.deferred");
@@ -648,7 +667,7 @@ auto refresh = [&](bool entering = false, bool syncPrime = true, bool queueCover
              (category == 0 || effectiveCategory(apps[i]) == category || apps[i].id == storeId)))
             visible.push_back((int)i);
     }
-    sortRecent(visible, apps, launchHistory, category);
+    sortLibrary(visible, apps, launchHistory, playTimes, customNames, settings.values[1], category);
     selected = entering ? initialSelection(visible, apps, category)
                         : std::max(0, std::min(selected, (int)visible.size() - 1));
     if (entering) {

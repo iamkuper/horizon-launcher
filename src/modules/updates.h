@@ -454,6 +454,7 @@ struct UpdateService {
             job.retryAt = 1;
         queue.push_back(job);
         activeJob = {};
+        progress = {}; // До повтора задание показываем как ожидающее в очереди.
         persistQueue();
     }
     // Вызывается под mutex после остановки сетевого потока задания.
@@ -1535,6 +1536,23 @@ struct UpdateService {
         if (cond)
             SDL_CondBroadcast(cond);
         SDL_UnlockMutex(mutex);
+    }
+    // Отпечаток видимого состояния очереди. Если он не изменился, экран можно не перерисовывать.
+    // working сообщает, что сейчас идет загрузка или установка и на экране есть анимация.
+    size_t uiState(bool &working) {
+        working = false;
+        if (!mutex)
+            return 0;
+        SDL_LockMutex(mutex);
+        working = active && (progress.phase == 1 || progress.phase == 2 || progress.phase == 5);
+        std::string state = progress.id + ' ' + std::to_string(progress.phase) + (active ? "+" : "-");
+        for (const auto &job : queue)
+            state += '\n' + job.id;
+        state += "\n|";
+        for (const auto &job : manuallyPaused)
+            state += '\n' + job.id;
+        SDL_UnlockMutex(mutex);
+        return std::hash<std::string>{}(state);
     }
     bool busy() {
         if (!mutex)
