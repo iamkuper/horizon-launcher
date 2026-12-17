@@ -165,17 +165,23 @@ if (storeIconLoader.takeReady(readyStoreCards) && storeOpen) {
     }
     redraw = true;
 }
-if (testLanguage && frame >= 1 && frame <= 7) {
+// «Экран и интерфейс» — второй раздел, язык — четвертая строка.
+if (testLanguage && frame >= 1 && frame <= 9) {
     SDL_Event key{};
     key.type = SDL_KEYDOWN;
-    key.key.keysym.sym =
-        frame == 1 ? SDLK_s : (frame <= 5 ? SDLK_UP : (frame == 6 ? SDLK_RIGHT : SDLK_ESCAPE));
+    const SDL_Keycode keys[] = {SDLK_s,    SDLK_DOWN,  SDLK_RETURN, SDLK_DOWN,  SDLK_DOWN,
+                                SDLK_DOWN, SDLK_RIGHT, SDLK_ESCAPE, SDLK_ESCAPE};
+    key.key.keysym.sym = keys[frame - 1];
     SDL_PushEvent(&key);
 }
-if (testSettings && frame >= 1 && frame <= 3) {
+// Открываем первый раздел настроек, меняем первую строку и выходим.
+if (testSettings && frame >= 1 && frame <= 5) {
     SDL_Event key{};
     key.type = SDL_KEYDOWN;
-    key.key.keysym.sym = frame == 1 ? SDLK_s : (frame == 2 ? SDLK_RIGHT : SDLK_ESCAPE);
+    key.key.keysym.sym = frame == 1   ? SDLK_s
+                         : frame == 2 ? SDLK_RETURN
+                         : frame == 3 ? SDLK_RIGHT
+                                      : SDLK_ESCAPE;
     SDL_PushEvent(&key);
 }
 if (testLaunch && frame == 1) {
@@ -191,16 +197,17 @@ if (testWake && !wakeInjected && frame >= 1) {
     SDL_PushEvent(&key);
     wakeInjected = true;
 }
-if (testCategory && frame >= 1 && frame <= 4) {
+// Категория меняется через меню «Настроить».
+if (testCategory && frame >= 1 && frame <= 5) {
     SDL_Event key{};
     key.type = SDL_KEYDOWN;
-    key.key.keysym.sym = frame == 1 ? SDLK_c : (frame <= 3 ? SDLK_RIGHT : SDLK_RETURN);
+    key.key.keysym.sym = frame == 1 ? SDLK_c : (frame == 3 || frame == 4 ? SDLK_RIGHT : SDLK_RETURN);
     SDL_PushEvent(&key);
 }
-if (testControls && frame >= 1 && frame <= 4) {
+if (testControls && frame >= 1 && frame <= 3) {
     SDL_Event key{};
     key.type = SDL_KEYDOWN;
-    key.key.keysym.sym = frame == 1 ? SDLK_RIGHT : (frame == 2 ? SDLK_f : SDLK_e);
+    key.key.keysym.sym = frame == 1 ? SDLK_RIGHT : SDLK_e;
     SDL_PushEvent(&key);
 }
 

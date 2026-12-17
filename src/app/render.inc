@@ -851,14 +851,14 @@ if (!firstUiPresentLogged) {
     statsFrames++;
 }
 // Следующие ветки управляют автоматическими проверками и снимками на Mac; обычный запуск их пропускает.
-if (testLanguage && frame == 9) {
+if (testLanguage && frame == 11) {
     bool ok = !settingsOpen && russianUi && readSettings(settingsPath).values[11] == 1 &&
               tr("Settings") == "Настройки" && transferRate(1024) == "1 КБ/с";
     fprintf(stderr, "language: %s\n", ok ? "PASS" : "FAIL");
     resultCode = ok ? 0 : 2;
     break;
 }
-if (testSettings && frame == 5) {
+if (testSettings && frame == 7) {
     bool ok = !settingsOpen && settings.values[0] == 2 && readSettings(settingsPath).values[0] == 2;
     fprintf(stderr, "settings: %s\n", ok ? "PASS" : "FAIL");
     resultCode = ok ? 0 : 2;
@@ -870,7 +870,7 @@ if (testLaunch && frame == 4) {
     resultCode = ok ? 0 : 2;
     break;
 }
-if (testCategory && frame == 6) {
+if (testCategory && frame == 7) {
     bool ok = !categoryPicker && categoryOverrides.count("DEMO00004") &&
               categoryOverrides["DEMO00004"] == 2;
     fprintf(stderr, "category: %s\n", ok ? "PASS" : "FAIL");
