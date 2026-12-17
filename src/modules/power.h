@@ -129,7 +129,7 @@ static void sleepUntilEvent(int waitMs, bool idle = false, bool dimmed = false) 
 static constexpr bool showStats = false;
 // Управляет частотами Vita в активном режиме, при простое и повышенной нагрузке.
 struct PowerClocks {
-    enum Mode { modeUnknown = -1, modeIdle = 0, modeActive = 1, modeBoost = 2 };
+    enum Mode { modeUnknown = -1, modeIdle = 0, modeActive = 1, modeBoost = 2, modeInstall = 3, modeDimmed = 4 };
     Mode mode = modeUnknown;
     bool low = false;
     int armNow = 0, busNow = 0, gpuNow = 0, xbarNow = 0;
@@ -163,8 +163,14 @@ struct PowerClocks {
 #endif
     }
 
-    void update(bool idle, bool boost) {
-        Mode target = boost ? modeBoost : (idle ? modeIdle : modeActive);
+    // Установка идет на максимальных частотах даже с погашенным экраном. Загрузка их не повышает,
+    // а с погашенным экраном работает на минимальных.
+    void update(bool idle, bool boost, bool installing, bool dimmed) {
+        Mode target = installing ? modeInstall
+                      : boost    ? modeBoost
+                      : dimmed   ? modeDimmed
+                      : idle     ? modeIdle
+                                 : modeActive;
         // Сохраняем аналоговый опрос кнопок при затемнении и частоты,
         // выбранные системой при запуске Horizon. Частоты простоя включаем
         // после первого перехода в простой.
@@ -176,13 +182,18 @@ struct PowerClocks {
             low = targetLow;
         }
         Mode previousMode = mode;
-        if (target == modeBoost) {
+        if (target == modeInstall) {
+            if (previousMode != modeInstall)
+                apply(444, 222, 222, 166);
+        } else if (target == modeDimmed) {
+            if (previousMode != modeDimmed)
+                apply(41, 55, 41, 83);
+        } else if (target == modeBoost) {
             if (previousMode != modeBoost)
                 apply(333, 222, 166, 166);
         } else {
             // Возвращаем исходные системные частоты после нагрузки.
-            // В простое не устанавливаем минимальные частоты вручную.
-            if (previousMode == modeBoost || previousMode == modeIdle) {
+            if (previousMode != modeUnknown && previousMode != modeActive) {
 #ifdef __vita__
                 apply(arm, bus, gpu, xbar);
 #endif

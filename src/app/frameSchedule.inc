@@ -19,7 +19,7 @@ if (syncFrame != prevSyncFrame) {
     redraw = true;
 }
 
-// Повышаем частоты при подготовке видимых данных, загрузке и установке пакетов.
+// Повышаем частоты при подготовке видимых данных и установке пакетов.
 // Во время FTP-передачи сохраняем системные настройки частот.
 PowerClocks::Mode prevMode = clocks.mode;
 if (ftp.uploading || webTransfer.receiving) {
@@ -28,13 +28,13 @@ if (ftp.uploading || webTransfer.receiving) {
         clocks.restore();
 } else {
     const UpdateProgress powerProgress = updates.snapshot();
-    bool packageWork = powerProgress.phase == 1 || powerProgress.phase == 2 || powerProgress.phase == 5;
+    const bool installing = powerProgress.phase == 2 || powerProgress.phase == 5;
     // Поток каталога существует только после запуска синхронизации; isDone читает флаг под мьютексом.
     bool storeSyncActive = storeCatalogSync.thread && !storeCatalogSync.isDone();
-    bool boost = libScanning || metaScanning || coversFgBusy || packageWork || storeSyncActive;
+    bool boost = libScanning || metaScanning || coversFgBusy || storeSyncActive;
     bool isIdle = (Uint32)(now - lastInput) >= clockIdleMs && !bgAnimating && !noticeVisible &&
                   !coversBusy && !libScanning && !metaScanning;
-    clocks.update(isIdle, boost);
+    clocks.update(isIdle, boost, installing, screenDimmed && dimProgress >= 1.f);
 }
 if (clocks.mode != prevMode && !screenDimmed)
     redraw = true;
