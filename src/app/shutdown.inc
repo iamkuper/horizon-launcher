@@ -87,7 +87,7 @@ if (fullResetRequested) {
     return 1;
 #else
     // На Mac сохраняем поставляемые с проектом изображения и каталоги.
-    const char *files[] = {"settings.txt", "categories.txt", "categories.txt.names", "psvitaalive_cache.tsv", "last_launches.txt",
+    const char *files[] = {"settings.txt", "categories.txt", "categories.txt.names", "categories.txt.hidden", "psvitaalive_cache.tsv", "last_launches.txt",
                            "resume_selection.txt", "playtime.tsv", "play_session.txt",
                            "apps_cache.tsv", "meta_cache.tsv", "meta_check_time.txt", "self_update.tsv",
                            "store_versions.tsv", "performance.log", "build/update_resume.tsv",
@@ -97,6 +97,7 @@ if (fullResetRequested) {
             std::remove((std::string(file) + suffix).c_str());
     std::error_code error;
     std::filesystem::remove_all("data/store_icons", error);
+    std::filesystem::remove_all("assets/custom_covers", error);
     for (const auto &path : {UpdateService::root(), UpdateService::pausedDirectory(),
                              UpdateService::incompleteDirectory()})
         std::filesystem::remove_all(path, error);

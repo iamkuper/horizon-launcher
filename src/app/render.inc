@@ -559,6 +559,8 @@ if (oledOff) {
             if (x + side >= 0 && x <= screenWidth) {
                 cover(apps[index], x, cardY + (cardSize - side) / 2, side, j == selected, tex,
                       srcRect);
+                if (hiddenApps.count(apps[index].id))
+                    roundRect(x, cardY + (cardSize - side) / 2, side, side, 4, {0, 0, 0, 150});
                 const UpdateProgress &iconProgress = frameUpdate;
                 if (iconProgress.id == apps[index].id &&
                     (iconProgress.phase == 1 || iconProgress.phase == 2 ||
@@ -626,6 +628,8 @@ if (oledOff) {
                 releaseTag = normalizeVersionTag(a.latestVersion);
             if (a.isVpk)
                 releaseTag = "VPK";
+            if (hiddenApps.count(a.id) && !updatingThis && !updates.isQueued(a.id))
+                releaseTag = tr("Hidden");
             if (updates.isManuallyPaused(a.id))
                 releaseTag = tr("Download paused");
             if (!releaseTag.empty()) {
@@ -744,15 +748,22 @@ if (oledOff) {
             prompt(4, cancelX, tr("Cancel"));
         if (configureOpen) {
             rect(0, 0, screenWidth, screenHeight, {0, 0, 0, 170});
-            roundRect(270, 112, 420, 310, 10, {15, 25, 34, 248});
-            text(290, 128, tr("Configure"), 20);
-            for (int i = 0; i < configureCount; ++i) {
-                int y = 175 + i * 45;
+            const int infoY = configureRowsY + (int)configureItems.size() * configureRowStep + 10;
+            roundRect(270, 82, 420, infoY + 68 - 82, 10, {15, 25, 34, 248});
+            text(290, 96, tr("Configure"), 20);
+            for (int i = 0; i < (int)configureItems.size(); ++i) {
+                const int y = configureRowsY + i * configureRowStep;
+                const ConfigureItem item = configureItems[i];
                 if (configureChoice == i)
                     roundRect(290, y, 380, 40, 6, {0, 0, 0, 130});
-                text(305, y + 8, tr(i == 0   ? "Change category"
-                                    : i == 1 ? "Rename"
-                                             : "Delete application"),
+                text(305, y + 8,
+                     tr(item == ConfigureItem::category ? "Change category"
+                        : item == ConfigureItem::rename ? "Rename"
+                        : item == ConfigureItem::cover  ? "Change cover"
+                        : item == ConfigureItem::hide
+                            ? (hiddenApps.count(configureId) ? "Show application"
+                                                             : "Hide application")
+                            : "Delete application"),
                      17);
             }
             std::string sizeLabel = configureSize && configureSize->done.load()
@@ -767,8 +778,26 @@ if (oledOff) {
                     dateLabel = formatStoreDate(value, russianUi);
                 }
             }
-            text(290, 318, tr("Size") + ": " + sizeLabel, 15, {205, 220, 230, 220});
-            text(290, 350, tr("Last launch") + ": " + dateLabel, 15, {205, 220, 230, 220});
+            text(290, infoY, tr("Size") + ": " + sizeLabel, 15, {205, 220, 230, 220});
+            text(290, infoY + 29, tr("Last launch") + ": " + dateLabel, 15, {205, 220, 230, 220});
+        }
+        if (coverPicker) {
+            rect(0, 0, screenWidth, screenHeight, {0, 0, 0, 170});
+            roundRect(270, 82, 420, 376, 10, {15, 25, 34, 248});
+            text(290, 98, tr("Change cover"), 20);
+            const int count = (int)coverFiles.size() + 1, first = coverFirstRow();
+            for (int i = first; i < std::min(count, first + coverRows); ++i) {
+                const int y = coverRowsY + (i - first) * coverRowStep;
+                if (i == coverChoice)
+                    roundRect(290, y, 380, 36, 6, {86, 144, 255, 180});
+                text(305, y + 6, i == 0 ? tr("Original cover") : fitTextToWidth(coverFiles[i - 1], 17, 350),
+                     17, {245, 249, 252, 255});
+            }
+            text(290, 402, coverFiles.empty() ? (russianUi ? "Скопируйте PNG или JPG в папку:"
+                                                           : "Copy PNG or JPG files to:")
+                                              : (russianUi ? "Папка с картинками:" : "Image folder:"),
+                 14, {205, 220, 230, 220});
+            text(290, 424, userCoversPath, 14, {205, 220, 230, 220});
         }
         if (renameOpen) {
             rect(0, 0, screenWidth, screenHeight, {0, 0, 0, 170});

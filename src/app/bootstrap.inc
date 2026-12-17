@@ -239,6 +239,10 @@ const char *storeCatalogPath = HORIZON_DATA_DIR "/store_catalog.tsv";
 const char *storeAssetDir = HORIZON_DATA_DIR "/store_icons/";
 sceIoMkdir(HORIZON_DATA_DIR "", 0777);
 sceIoMkdir(HORIZON_DATA_DIR "/covers", 0777);
+sceIoMkdir(HORIZON_DATA_DIR "/custom_covers", 0777);
+// Папка с картинками пользователя лежит отдельно, чтобы полный сброс ее не удалял.
+const char *userCoversPath = "ux0:data/HorizonCovers";
+sceIoMkdir(userCoversPath, 0777);
 SDL_SetHint("SDL_HINT_VITA_TOUCH_MOUSE_DEVICE", "0");
 #else
 const char *fontPath = "assets/font.png";
@@ -257,6 +261,9 @@ const char *psvitaAlivePath = "data/psvitaalive_metadata.tsv";
 const char *storeCatalogPath = "data/store_catalog_cache.tsv";
 const char *storeAssetDir = "data/store_icons/";
 mkdir("assets/covers", 0755);
+mkdir("assets/custom_covers", 0755);
+const char *userCoversPath = "my_covers";
+mkdir(userCoversPath, 0755);
 mkdir("data/store_icons", 0755);
 #endif
 if (!categoriesOverride.empty())
@@ -493,6 +500,24 @@ PlayTimeMap playTimes = std::move(startupPrep.playTimes);
 std::map<std::string, int> categoryOverrides = std::move(startupPrep.categories);
 std::string customNamesPath = std::string(categoriesPath) + ".names";
 auto customNames = readCustomNames(customNamesPath);
+// Скрытые приложения: Title ID. Формат файла общий с названиями.
+std::string hiddenAppsPath = std::string(categoriesPath) + ".hidden";
+auto hiddenApps = readCustomNames(hiddenAppsPath);
+auto setHidden = [&](const std::string &id, bool hidden) {
+    auto updated = hiddenApps;
+    if (hidden)
+        updated[id] = "1";
+    else if (!updated.erase(id))
+        return true;
+    if (!saveCustomNames(hiddenAppsPath, updated))
+        return false;
+    hiddenApps = std::move(updated);
+    return true;
+};
+auto leftOutOfLibrary = [&](const App &app) {
+    return (settings.hideSystemApps && isSystemApplication(app)) ||
+           (!settings.showHiddenApps && hiddenApps.count(app.id));
+};
 auto displayAppTitle = [&](const App &app) -> const std::string & {
     auto it = customNames.find(app.id);
     return it == customNames.end() ? app.title : it->second;
@@ -577,7 +602,7 @@ auto rebuildCategoryAvailability = [&]() {
     categoryAvailability.fill(false);
     categoryAvailability[0] = true;
     for (const App &app : apps) {
-        if ((settings.hideSystemApps && isSystemApplication(app)) || app.id == storeId)
+        if (leftOutOfLibrary(app) || app.id == storeId)
             continue;
         int candidate = effectiveCategory(app);
         if (candidate >= 0 && candidate < tabCount)
@@ -606,9 +631,7 @@ auto primeVisibleCovers = [&](bool queueMissing = true) {
     // Загружаем обложки RGB565 для первого видимого экрана.
     for (int j = begin; j < end; j++) {
         int index = visible[j];
-        SDL_Surface *surface = loadRawCoverSurface(artPath(apps[index], "covers"), cardSize);
-        if (!surface)
-            surface = decodeCoverSurface(apps[index]);
+        SDL_Surface *surface = decodeCoverSurface(apps[index]);
         if (surface) {
             coverAtlas.insert(index, surface, visible, 0, (int)visible.size());
             SDL_FreeSurface(surface);
@@ -663,7 +686,7 @@ auto refresh = [&](bool entering = false, bool syncPrime = true, bool queueCover
         category = 0;
     visible.clear();
     for (size_t i = 0; i < apps.size(); i++) {
-        if (settings.hideSystemApps && isSystemApplication(apps[i]))
+        if (leftOutOfLibrary(apps[i]))
             continue;
         if ((apps[i].isVpk && (category == 0 || effectiveCategory(apps[i]) == category)) ||
             (!apps[i].isVpk &&

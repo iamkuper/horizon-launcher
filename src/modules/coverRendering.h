@@ -502,6 +502,9 @@ static SDL_Surface *loadPngMemoryRgb565(const std::vector<uint8_t> &png, int tar
 // Выбирает доступный источник обложки и декодирует его.
 static SDL_Surface *decodeCoverSurface(const App &app) {
     PerformanceScope perfScope("cover.decode");
+    // Обложка, выбранная пользователем, важнее остальных.
+    if (SDL_Surface *custom = loadRawCoverSurface(artPath(app, "custom_covers"), cardSize))
+        return custom;
     SDL_Color c = color(app.accent);
     SDL_Color cardBg{(Uint8)(c.r / 2), (Uint8)(c.g / 2), (Uint8)(c.b / 2), 255};
 
@@ -589,6 +592,51 @@ static SDL_Surface *storeIconSurface(std::vector<Uint8> &rgba, int size, const s
     if (raw)
         SDL_FreeSurface(raw);
     return icon;
+}
+// Картинки, которые пользователь положил в папку своих обложек.
+static std::vector<std::string> listCoverFiles(const std::string &directory) {
+    std::vector<std::string> files;
+    auto add = [&](const std::string &name) {
+        const size_t dot = name.rfind('.');
+        if (name.empty() || name[0] == '.' || dot == std::string::npos)
+            return;
+        for (const char *ext : {".png", ".jpg", ".jpeg"})
+            if (SDL_strcasecmp(name.c_str() + dot, ext) == 0)
+                files.push_back(name);
+    };
+#ifdef __vita__
+    SceUID dir = sceIoDopen(directory.c_str());
+    if (dir >= 0) {
+        SceIoDirent entry{};
+        while (sceIoDread(dir, &entry) > 0) {
+            if (!SCE_S_ISDIR(entry.d_stat.st_mode))
+                add(entry.d_name);
+            std::memset(&entry, 0, sizeof entry);
+        }
+        sceIoDclose(dir);
+    }
+#else
+    if (DIR *dir = opendir(directory.c_str())) {
+        while (dirent *entry = readdir(dir))
+            add(entry->d_name);
+        closedir(dir);
+    }
+#endif
+    std::sort(files.begin(), files.end());
+    return files;
+}
+// Готовит обложку из картинки пользователя: обрезает до квадрата по центру и уменьшает.
+static SDL_Surface *customCoverSurface(const std::string &path, const std::string &titleId) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    const auto size = f ? (int64_t)f.tellg() : 0;
+    if (size <= 0 || size > 16 * 1024 * 1024)
+        return nullptr;
+    std::string body((size_t)size, '\0');
+    f.seekg(0);
+    std::vector<Uint8> rgba;
+    if (!f.read(&body[0], size) || !decodeStoreImageBody(body, rgba, cardSize, cardSize, 0))
+        return nullptr;
+    return storeIconSurface(rgba, cardSize, titleId);
 }
 // Сохраняет иконку магазина как обложку приложения с указанным ID.
 // Возвращает false, если на диске нет ни чёткой, ни маленькой иконки.

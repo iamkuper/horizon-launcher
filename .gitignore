@@ -19,3 +19,5 @@ __pycache__/
 
 /build_suspend_probe/
 self_update.tsv
+assets/custom_covers/
+my_covers/

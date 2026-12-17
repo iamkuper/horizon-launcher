@@ -566,7 +566,7 @@ if (pad) {
     stickY = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
 }
 #endif
-int context = downloadsOpen || settingsOpen || categoryPicker || configureOpen || uninstallConfirm || !cancelConfirmId.empty() || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
+int context = downloadsOpen || settingsOpen || categoryPicker || coverPicker || configureOpen || uninstallConfirm || !cancelConfirmId.empty() || renameOpen || (storeOpen && (storeKeyboardOpen || storeDetail >= 0))
                   ? 0
                   : (storeOpen ? 2 : 1);
 int direction = 0;
@@ -647,6 +647,8 @@ bool deletionFinished = false;
         if (removed) {
             updates.forget(removedId);
             storeVersions.forget(removedId);
+            // Иначе заново установленная игра не появилась бы в библиотеке.
+            setHidden(removedId, false);
             if (libAsync)
                 libLoader.request(library, effectiveCachePath, true);
         }
@@ -792,6 +794,12 @@ if (downloadsRestoreNotBefore && SDL_TICKS_PASSED(SDL_GetTicks(), downloadsResto
     updatesUiState = state;
 }
 std::vector<std::pair<std::string, bool>> updateResults;
+// Новая установка видна в библиотеке, даже если раньше приложение скрывали и удалили в обход Horizon.
+auto showNewInstall = [&](const std::string &id) {
+    if (std::none_of(apps.begin(), apps.end(),
+                     [&](const App &a) { return !a.isVpk && a.id == id; }))
+        setHidden(id, false);
+};
 // После успешной установки переносим иконку в кеш установленного приложения, очищаем временные файлы и обновляем сведения библиотеки.
 if (updates.takeCompleted(updateResults)) {
     bool activityUpdated = false;
@@ -826,6 +834,7 @@ if (updates.takeCompleted(updateResults)) {
                     coverLoader.resume();
                 removeInstalledArchive(card.packagePath);
                 pendingInstalledTitleId = card.packageTitleId;
+                showNewInstall(pendingInstalledTitleId);
                 storeVersions.record(card.packageTitleId, card.packageVersion);
                 if (touchActivity(launchHistory, card.packageTitleId)) {
                     activityUpdated = true;
@@ -870,6 +879,7 @@ if (updates.takeCompleted(updateResults)) {
                     removeTree(artPath(installed, "covers"));
                 }
                 pendingInstalledTitleId = appIt->packageTitleId;
+                showNewInstall(pendingInstalledTitleId);
                 notice.clear();
                 noticeUntil = 0;
                 if (libAsync)

@@ -7,7 +7,7 @@ static constexpr int menuRows = 16;
 struct Settings {
     int values[settingsCount] = {1, 0, 1, 1, 1, 2, 2, 0, 1, 1, 1, 0};
     int hideSystemApps = 0, ftpIdleTimeout = 5, fpsLimit = 1, hideEmptyCategories = 1,
-        autoDownloadUpdates = 0, autoInstallUpdates = 0;
+        autoDownloadUpdates = 0, autoInstallUpdates = 0, showHiddenApps = 0;
 };
 // Выбирает один из двух поддерживаемых языков без диалога при первом запуске.
 static int systemDefaultLanguage() {
@@ -54,7 +54,7 @@ static const char *settingNames[] = {"Start category",
                                      "About Horizon",
                                      "Version"};
 static const int settingCounts[] = {6, 4, 2, 2, 2, 5, 6, 6, 2, 2, 2, 2};
-static constexpr int localSettingCount = 25;
+static constexpr int localSettingCount = 26;
 static const char *localSettingNames[] = {"Hide system applications",
                                           "FTP idle timeout",
                                           "Frame rate limit",
@@ -64,19 +64,20 @@ static const char *localSettingNames[] = {"Hide system applications",
                                           "Version",
                                           "Automatically download updates",
                                           "Automatically install updates",
-                                          "Storage space"};
+                                          "Storage space",
+                                          "Show hidden applications"};
 struct SettingGroup {
     const char *name;
     const int *rows;
     int count;
 };
-static const int settingsLibraryRows[] = {0, 1, 15, 18, 12};
+static const int settingsLibraryRows[] = {0, 1, 15, 25, 18, 12};
 static const int settingsAppearanceRows[] = {2, 3, 4, 11, 17};
 static const int settingsPowerRows[] = {5, 6, 7, 10};
 static const int settingsNetworkRows[] = {8, 16, 22, 23};
 static const int settingsStorageRows[] = {20};
 static const int settingsSystemRows[] = {13, 14, 21, 24};
-static const SettingGroup settingsGroups[] = {{"Library", settingsLibraryRows, 5},
+static const SettingGroup settingsGroups[] = {{"Library", settingsLibraryRows, 6},
                                               {"Screen & Interface", settingsAppearanceRows, 5},
                                               {"Power", settingsPowerRows, 4},
                                               {"Network", settingsNetworkRows, 4},
@@ -101,6 +102,8 @@ static Settings readSettings(const std::string &path) {
                 result.values[i] = value;
         if (key == "hide_system_apps" && value >= 0 && value < 2)
             result.hideSystemApps = value;
+        else if (key == "show_hidden_apps" && value >= 0 && value < 2)
+            result.showHiddenApps = value;
         else if (key == "ftp_idle_timeout" && value >= 0 && value < 6)
             result.ftpIdleTimeout = value;
         else if (key == "ftp_idle_timeout_configured" && value == 1)
@@ -134,6 +137,7 @@ static bool saveSettings(const std::string &path, const Settings &settings) {
         for (int i = 0; i < settingsCount; i++)
             f << settingKeys[i] << ' ' << settings.values[i] << '\n';
         f << "hide_system_apps " << settings.hideSystemApps << '\n'
+          << "show_hidden_apps " << settings.showHiddenApps << '\n'
           << "ftp_idle_timeout " << settings.ftpIdleTimeout << '\n'
           << "ftp_idle_timeout_configured 1\n"
           << "fps_limit " << settings.fpsLimit << '\n'
@@ -169,6 +173,8 @@ static std::string settingValue(const Settings &settings, int row) {
         return tr(settings.autoDownloadUpdates ? "On" : "Off");
     if (row == 23)
         return tr(settings.autoInstallUpdates ? "On" : "Off");
+    if (row == 25)
+        return tr(settings.showHiddenApps ? "On" : "Off");
     if (row == 24)
         return formatSystemStorageLabel(readStorageInfo());
     if (row == 0)
