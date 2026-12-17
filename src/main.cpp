@@ -90,6 +90,7 @@ extern "C" {
 #include "modules/fileUtils.h"
 #include "modules/metadata.h"
 #include "modules/updates.h"
+#include "modules/selfUpdate.h"
 #include "modules/library.h"
 #include "modules/textRendering.h"
 #include "modules/deviceStatus.h"

@@ -103,7 +103,7 @@ auto handleSettingsEvent = [&](const SDL_Event &e, bool &redraw) {
                 int item = (my - 145) / 58;
                 settingsChoice = item;
                 int row = selectedSetting();
-                if (row == 12 || row == 13 || row == 14 || row == 19 || row == 20 || row == 22 ||
+                if (row == 12 || row == 13 || row == 14 || row == 19 || row == 20 || row == 21 || row == 22 ||
                     row == 23)
                     changeSetting(1);
             }
@@ -214,13 +214,13 @@ auto handleStoreEvent = [&](const SDL_Event &e, bool &redraw) {
                     closeStoreDetail();
                 else if (footer.install >= 0 && x >= footer.install &&
                          x < footer.install + 25 +
-                                 textWidth(russianUi ? "Установить" : "Install", 15))
+                                 textWidth(storeInstallLabel(), 15))
                     installStoreDetail();
                 else if (footer.gallery >= 0 && x >= footer.gallery &&
                          x < footer.gallery + 50 +
                                  textWidth(russianUi ? "Скриншоты" : "Screenshots", 15))
                     moveStoreGallery(x < footer.gallery + 24 ? -1 : 1);
-            } else if (e.button.y >= 76 && e.button.y < 150 && x >= 735)
+            } else if (e.button.y >= 76 && e.button.y < 150 && x >= 690)
                 installStoreDetail();
         }
         redraw = true;

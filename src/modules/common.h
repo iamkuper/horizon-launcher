@@ -12,12 +12,16 @@ static constexpr int storeFilterY = 76, storeFilterH = 30, storeCardW = 279, sto
                      storeGridPadX = 0, storeGridPadY = 8, storeCardRadius = 9,
                      storeTitleIconSize = 48, storeCardFadeH = storeCardH, storeFooterFadeH = 248;
 // Единственное место с версией: отсюда ее берут интерфейс, сетевые запросы и скрипты сборки.
+// Для проверки обновлений на Mac версию можно подменить: HORIZON_TEST_VERSION=0.8.4 ./build_mac.sh
+#ifndef HORIZON_VERSION
 #define HORIZON_VERSION "0.8.5"
+#endif
 static constexpr const char *appVersion = HORIZON_VERSION;
 static constexpr int tabStartX = 76, tabY = 97, tabH = 34, tabGap = 13, tabPadding = 19,
                      tabFont = 14;
 static constexpr int cardX = 50, cardY = 171, cardSize = 144, cardStep = 144;
 static constexpr const char *storeId = "HZNSTR001";
+static constexpr const char *selfTitleId = "VLCH00001";
 static constexpr const char *pkgjId = "PKGJ00000";
 static const char *tabNames[] = {"All", "Homebrew", "Vita", "PSP", "PSOne", "App"};
 static constexpr int tabCount = sizeof(tabNames) / sizeof(tabNames[0]);

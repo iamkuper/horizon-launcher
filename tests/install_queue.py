@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Builds tests/install_queue.cpp with sanitizers and runs it in a temporary directory."""
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import zipfile
@@ -15,6 +16,12 @@ def archive(path, entries, method=zipfile.ZIP_DEFLATED):
             z.writestr(name, data)
 
 
+def sfo(key, value):
+    key, value = key.encode() + b'\0', value.encode() + b'\0'
+    return struct.pack('<IIIII', 0x46535000, 0x101, 36, 36 + len(key), 1) + struct.pack(
+        '<HHIII', 0, 0x0204, len(value), len(value), 0) + key + value
+
+
 with tempfile.TemporaryDirectory(prefix='horizon-queue-') as tmp:
     tmp = Path(tmp)
     libs = subprocess.run([str(sdl / 'bin/sdl2-config'), '--static-libs'], check=True, text=True,
@@ -23,6 +30,7 @@ with tempfile.TemporaryDirectory(prefix='horizon-queue-') as tmp:
                     f'-I{sdl}/include/SDL2', str(root / 'tests/install_queue.cpp'), '-o',
                     str(tmp / 'test'), *libs, '-framework', 'OpenGL', '-lz'], check=True)
     archive(tmp / 'good.zip', [('eboot.bin', 'root')])
+    archive(tmp / 'self.zip', [('sce_sys/param.sfo', sfo('TITLE_ID', 'VLCH00001'))])
     archive(tmp / 'nested.zip', [('data/eboot.bin', 'nested'), ('old_eboot.bin', 'prefix'),
                                  ('eboot.bin', 'root')])
     archive(tmp / 'escape.zip', [('../escaped.txt', 'x')])

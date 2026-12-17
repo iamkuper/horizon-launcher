@@ -6,6 +6,7 @@ clocks.restore();
 ftp.stop();
 storeCatalogSync.close();
 storeIconLoader.close();
+selfUpdateCheck.close();
 updates.close();
 metaSync.close();
 coverLoader.close();
@@ -85,7 +86,7 @@ if (fullResetRequested) {
     // На Mac сохраняем поставляемые с проектом изображения и каталоги.
     const char *files[] = {"settings.txt", "categories.txt", "categories.txt.names", "psvitaalive_cache.tsv", "last_launches.txt",
                            "resume_selection.txt", "playtime.tsv", "play_session.txt",
-                           "apps_cache.tsv", "meta_cache.tsv", "meta_check_time.txt",
+                           "apps_cache.tsv", "meta_cache.tsv", "meta_check_time.txt", "self_update.tsv",
                            "store_versions.tsv", "performance.log", "build/update_resume.tsv",
                            "build/update_queue.tsv"};
     for (const char *file : files)

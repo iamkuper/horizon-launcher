@@ -217,6 +217,7 @@ const char *settingsPath = HORIZON_DATA_DIR "/settings.txt";
 const char *appsCachePath = HORIZON_DATA_DIR "/apps_cache.tsv";
 const char *metaCachePath = HORIZON_DATA_DIR "/meta_cache.tsv";
 const char *metaCheckPath = HORIZON_DATA_DIR "/meta_check_time.txt";
+const char *selfReleasePath = HORIZON_DATA_DIR "/self_update.tsv";
 const char *psvitaAlivePath = "app0:data/psvitaalive_metadata.tsv";
 const char *storeCatalogPath = HORIZON_DATA_DIR "/store_catalog.tsv";
 const char *storeAssetDir = HORIZON_DATA_DIR "/store_icons/";
@@ -235,6 +236,7 @@ const char *settingsPath = "settings.txt";
 const char *appsCachePath = "apps_cache.tsv";
 const char *metaCachePath = "meta_cache.tsv";
 const char *metaCheckPath = "meta_check_time.txt";
+const char *selfReleasePath = "self_update.tsv";
 const char *psvitaAlivePath = "data/psvitaalive_metadata.tsv";
 const char *storeCatalogPath = "data/store_catalog_cache.tsv";
 const char *storeAssetDir = "data/store_icons/";
@@ -527,6 +529,11 @@ if (pausedCardsAdded) {
     diskPrewarmed.assign(apps.size(), false);
 }
 bool pausedDownloadsRestored = false;
+SelfRelease selfRelease = readSelfRelease(selfReleasePath);
+SelfUpdateCheck selfUpdateCheck;
+Uint32 nextSelfCheckAt = 0;
+bool selfPackageReady = selfUpdateAvailable(selfRelease) &&
+                        UpdateService::fileSize(UpdateService::selfPackagePath(selfRelease.version)) > 0;
 bool systemUiPausedDownloads = false;
 
 int64_t lastMetaSyncTime = readMetaCheckTime(metaCheckPath);
@@ -856,6 +863,7 @@ auto showStoreDetail = [&](int index) {
     storeNavRepeat = 0;
 };
 auto openStoreDetail = [&]() {
+    storageInfo = readStorageInfo();
     if (storeSelection >= 0 && storeSelection < (int)storeFiltered.size())
         showStoreDetail((int)storeFiltered[storeSelection]);
 };
@@ -866,6 +874,26 @@ auto closeStoreDetail = [&]() {
 auto moveStoreGallery = [&](int direction) {
     int limit = std::max(0, (int)storeGalleryPaths.size() * galleryStep - 12 - 860);
     storeGalleryScroll = std::max(0, std::min(limit, storeGalleryScroll + direction * galleryStep));
+};
+// Место, нужное открытому релизу. Размеры файлов читаем, только когда меняется релиз или свободное место.
+struct StoreSpace {
+    std::string id;
+    uint64_t freeBytes = UINT64_MAX, needed = 0;
+    bool incomplete = false;
+} storeSpace;
+auto storeSpaceLow = [&]() {
+    if (storeDetail < 0 || storeDetail >= (int)storeReleases.size() || !storageInfo.valid)
+        return false;
+    const auto &r = storeReleases[storeDetail];
+    bool incomplete = updates.isIncomplete(r.id);
+    if (storeSpace.id != r.id || storeSpace.freeBytes != storageInfo.freeBytes ||
+        storeSpace.incomplete != incomplete)
+        storeSpace = {r.id, storageInfo.freeBytes, UpdateService::requiredSpace(r, incomplete),
+                      incomplete};
+    return storeSpace.needed > storageInfo.freeBytes;
+};
+auto storeInstallLabel = [&]() {
+    return tr(storeSpaceLow() ? "Not enough space" : "Install");
 };
 struct StoreFooterLayout {
     int install = -1, download = -1, gallery = -1, back = 50;
@@ -904,7 +932,7 @@ auto storeFooterLayout = [&]() {
         !updates.isQueued(UpdateService::storeJobId(storeReleases[storeDetail].id)) && !downloadState;
     if (canInstall) {
         layout.install = x;
-        x += 25 + textWidth(russianUi ? "Установить" : "Install", 15) + 30;
+        x += 25 + textWidth(storeInstallLabel(), 15) + 30;
     }
     if (storeGalleryPaths.size() > 2) {
         layout.gallery = x;
@@ -950,6 +978,12 @@ auto installStoreDetail = [&]() {
                                               !updates.isIncomplete(a.id); }) ||
         updates.isQueued(jobId) || storePendingCards.count(jobId))
         return;
+    storageInfo = readStorageInfo();
+    if (storeSpaceLow()) {
+        announce((russianUi ? "Нужно " : "Need ") + formatStoreSize(storeSpace.needed) +
+                 (russianUi ? ", свободно " : ", free ") + formatStoreSize(storageInfo.freeBytes));
+        return;
+    }
 #ifdef __vita__
     UpdateJob job;
     if (updates.isIncomplete(r.id)) {

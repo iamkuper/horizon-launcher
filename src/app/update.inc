@@ -67,6 +67,29 @@ if (networkChecksReady && storePrepConsumed && deviceStatus.network == 1 && !upd
         writeMetaCheckTime(storeCheckPath, wallNow);
     }
 }
+// Новую версию Horizon проверяем не чаще раза в 6 часов, после ошибки — через 15 минут.
+if (networkChecksReady && deviceStatus.network == 1 && !updates.busy() && !ftp.uploading &&
+    !selfUpdateCheck.thread && (!nextSelfCheckAt || SDL_TICKS_PASSED(SDL_GetTicks(), nextSelfCheckAt))) {
+    nextSelfCheckAt = SDL_GetTicks() + 15u * 60u * 1000u;
+    int64_t age = (int64_t)time(nullptr) - selfRelease.checkedAt;
+    if (age < 0 || age >= selfCheckInterval)
+        selfUpdateCheck.start();
+}
+{
+    const std::string knownVersion = selfRelease.version;
+    if (selfUpdateCheck.take(selfRelease)) {
+        selfRelease.checkedAt = (int64_t)time(nullptr);
+        writeSelfRelease(selfReleasePath, selfRelease);
+        selfPackageReady =
+            selfUpdateAvailable(selfRelease) &&
+            UpdateService::fileSize(UpdateService::selfPackagePath(selfRelease.version)) > 0;
+        // Сообщаем о каждом выпуске один раз, дальше он виден в настройках.
+        if (selfUpdateAvailable(selfRelease) && selfRelease.version != knownVersion)
+            announce((russianUi ? "Доступна новая версия Horizon: " : "New Horizon version: ") +
+                     selfRelease.version + (russianUi ? ". Настройки > Система" : ". Settings > System"));
+        redraw = true;
+    }
+}
 std::vector<StoreRelease> refreshedStore;
 bool localStoreReady = storePrepStarted && !storePrepConsumed && startupStorePrep.done.load();
 if (localStoreReady) {
@@ -690,6 +713,14 @@ std::vector<std::pair<std::string, bool>> updateResults;
 if (updates.takeCompleted(updateResults)) {
     bool activityUpdated = false;
     for (const auto &result : updateResults) {
+        if (result.first == selfTitleId) {
+            selfPackageReady = result.second;
+            announce(result.second ? (russianUi ? "Новая версия Horizon сохранена в ux0:vpk"
+                                                : "New Horizon version saved to ux0:vpk")
+                                   : (russianUi ? "Не удалось скачать новую версию Horizon"
+                                                : "Could not download the new Horizon version"));
+            continue;
+        }
         auto storeCard = storePendingCards.find(result.first);
         if (storeCard != storePendingCards.end()) {
             App card = storeCard->second;

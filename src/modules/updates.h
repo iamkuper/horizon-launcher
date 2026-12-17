@@ -496,6 +496,41 @@ struct UpdateService {
 #endif
     }
     // Обновляет состояние прогресса под мьютексом рабочего потока.
+    static std::string selfPackagePath(const std::string &version) {
+#ifdef __vita__
+        return "ux0:vpk/Horizon-" + version + ".vpk";
+#else
+        return "build/vpk/Horizon-" + version + ".vpk";
+#endif
+    }
+    // Horizon не заменяет сам себя: проверенный VPK кладем в ux0:vpk для VitaShell.
+    static bool saveSelfPackage(const std::string &vpk, const std::string &version) {
+        std::vector<uint8_t> data;
+        if (!zipReadEntry(vpk, "sce_sys/param.sfo", data) ||
+            parseSfo(data)["TITLE_ID"] != selfTitleId)
+            return false;
+        std::string target = selfPackagePath(version);
+        makeDirectories(target.substr(0, target.rfind('/')));
+        std::remove(target.c_str());
+        return std::rename(vpk.c_str(), target.c_str()) == 0;
+    }
+    // Нижняя оценка места: до конца установки на карте лежат и архивы, и распакованные файлы.
+    // 0 означает, что каталог не сообщает размер.
+    static uint64_t requiredSpace(const StoreRelease &r, bool appInstalled) {
+        const uint64_t limit = UINT64_MAX / 8;
+        uint64_t package = appInstalled ? 0 : std::min(r.sizeBytes, limit),
+                 data = std::min(r.gameFilesBytes, limit);
+        std::string base = root() + "/" + storeJobId(r.id);
+        auto downloaded = [&](const char *partial, const char *complete, uint64_t size) {
+            return std::min(size, std::max(fileSize(base + partial), fileSize(base + complete)));
+        };
+        uint64_t need = 2 * (package + data);
+        if (package)
+            need -= downloaded(".part", ".vpk", package);
+        if (data)
+            need -= downloaded(".data.part", ".data.zip", data);
+        return need;
+    }
     static void setProgress(UpdateService *self, const UpdateProgress &p) {
         SDL_LockMutex(self->mutex);
         self->progress = p;
@@ -959,6 +994,16 @@ struct UpdateService {
                 // Файл готов либо загрузка окончательно не удалась: восстанавливать ее не нужно.
                 removeResumeState();
                 self->setActiveJob({});
+                if (job.id == selfTitleId) {
+                    ok = ok && saveSelfPackage(vpk, job.version);
+                    if (!ok)
+                        std::remove(vpk.c_str());
+                    SDL_LockMutex(self->mutex);
+                    self->completed.push_back({job.id, ok});
+                    self->progress = {};
+                    SDL_UnlockMutex(self->mutex);
+                    continue;
+                }
                 if (ok && job.localPath.empty() && !job.autoInstall) {
                     setProgress(self, {job.id, job.title, fileSize(vpk), fileSize(vpk), 4, false});
                     continue;

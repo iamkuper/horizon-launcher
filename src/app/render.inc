@@ -62,8 +62,6 @@ if (oledOff) {
             text(titleX, titleY + (int)i * 28, titleLines[i], 27, {245, 249, 252, 255}, true);
         std::string version = formatStoreVersion(release.version),
                     date = formatStoreDate(release.date, russianUi);
-        if (!version.empty())
-            text(728 - textWidth(version, 16), 96, version, 16, {235, 243, 250, 240}, true);
         if (!date.empty())
             text(titleX, titleY + (titleCount - 1) * 28 + 39, date, 14, {193, 211, 225, 220});
         bool installed =
@@ -78,15 +76,19 @@ if (oledOff) {
             installed ? (russianUi ? "Установлено" : "Installed")
             : downloading || installing ? (russianUi ? "Идёт установка" : "Installing")
             : queued ? (russianUi ? "В очереди" : "Queued")
-                     : (russianUi ? "Установить" : "Install");
+                     : storeInstallLabel();
+        bool actionBlocked =
+            installed || queued || downloading || installing || storeSpaceLow();
         // Расширяем кнопку влево, сохраняя правый край в границах контента.
-        int actionWidth = std::max(170, boldWidth(action, 17) + 36);
+        int actionWidth = std::max(170, textWidth(action, 17) + 48);
         int actionX = 910 - actionWidth;
+        if (!version.empty())
+            text(actionX - 12 - textWidth(version, 16), 96, version, 16, {235, 243, 250, 240}, true);
         roundRect(actionX, 86, actionWidth, 42, 21,
-                  installed || queued || downloading || installing ? SDL_Color{150, 163, 175, 65}
+                  actionBlocked ? SDL_Color{150, 163, 175, 65}
                                                                   : SDL_Color{255, 255, 255, 255});
         text(actionX + (actionWidth - textWidth(action, 17)) / 2, 96, action, 17,
-             installed || queued || downloading || installing ? SDL_Color{215, 226, 235, 155}
+             actionBlocked ? SDL_Color{215, 226, 235, 155}
                                                               : SDL_Color{18, 27, 36, 255},
              true);
         bool showVpk = !release.downloadUrl.empty() || release.sizeBytes > 0,
@@ -173,7 +175,7 @@ if (oledOff) {
         }
         if (footer.install >= 0) {
             buttonIcon(0, footer.install, 501, 18, 210);
-            text(footer.install + 25, 501, russianUi ? "Установить" : "Install", 15,
+            text(footer.install + 25, 501, storeInstallLabel(), 15,
                  {230, 238, 244, 220});
         }
         if (footer.gallery >= 0) {
@@ -184,8 +186,11 @@ if (oledOff) {
         }
         buttonIcon(4, footer.back, 501, 18, 210);
         text(footer.back + 25, 501, russianUi ? "Назад" : "Back", 15, {230, 238, 244, 220});
-        if (SDL_GetTicks() < noticeUntil)
-            text(590, 501, fitTextToWidth(notice, 14, 310), 14, {220, 231, 240, 230});
+        // На странице приложения сообщение выводим один раз, в правом нижнем углу.
+        if (SDL_GetTicks() < noticeUntil) {
+            std::string label = fitTextToWidth(notice, 14, 310);
+            text(910 - textWidth(label, 14), 501, label, 14, {220, 231, 240, 230});
+        }
     } else if (storeOpen) {
         text(50, 26, "Horizon Store", 23, {245, 249, 252, 255}, true);
         roundRect(300, 22, 360, 36, 18, {0, 0, 0, 105});
@@ -742,6 +747,7 @@ if (oledOff) {
                         roundRect(50, y, 860, 48, 7, {0, 0, 0, 105});
                     text(50, y + 10, settingName(row), 18);
                     std::string value = row == 24 ? formatSystemStorageLabel(storageInfo)
+                                        : row == 21 ? selfUpdateLabel()
                                                   : settingValue(settings, row);
                     text(882 - textWidth(value, 16), y + 12, value, 16, {205, 224, 240, 230});
                 }
@@ -766,7 +772,7 @@ if (oledOff) {
         text(505, 326, russianUi ? "Отмена" : "Cancel", 16, {245, 249, 252, 255});
     }
 
-    if (SDL_GetTicks() < noticeUntil) {
+    if (SDL_GetTicks() < noticeUntil && !(storeOpen && storeDetail >= 0)) {
         roundRect(50, 466, std::min(screenWidth - 100, textWidth(notice, 15) + 24), 27, 7,
                   {7, 13, 20, 205});
         text(62, 470, notice, 15);

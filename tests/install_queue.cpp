@@ -257,6 +257,58 @@ static void testMetadataKeepsCoverIndices() {
     CHECK((visible == std::vector<int>{1, 2, 0}));
 }
 
+static void testSpaceEstimate() {
+    reset();
+    StoreRelease r;
+    r.id = "SHOP00001";
+    CHECK(UpdateService::requiredSpace(r, false) == 0);
+    r.sizeBytes = 1000;
+    r.gameFilesBytes = 5000;
+    CHECK(UpdateService::requiredSpace(r, false) == 12000);
+    CHECK(UpdateService::requiredSpace(r, true) == 10000);
+    const std::string base = UpdateService::root() + "/" + UpdateService::storeJobId(r.id);
+    { std::ofstream(base + ".part") << std::string(400, 'x'); }
+    CHECK(UpdateService::requiredSpace(r, false) == 11600);
+    { std::ofstream(base + ".data.zip") << std::string(5000, 'x'); }
+    CHECK(UpdateService::requiredSpace(r, true) == 5000);
+    r.sizeBytes = r.gameFilesBytes = UINT64_MAX;
+    CHECK(UpdateService::requiredSpace(r, false) > UINT64_MAX / 4);
+}
+static void testSelfUpdate() {
+    reset();
+    const std::string url = std::string(selfDownloadPrefix) + "v99.0.0/Horizon.vpk";
+    auto json = [](const std::string &link) {
+        return "{\"tag_name\": \"v99.0.0\", \"assets\": [{\"browser_download_url\": \"" + link +
+               "\"}], \"body\": \"text\"}";
+    };
+    SelfRelease release, other;
+    CHECK(parseSelfRelease(json(url), release) && release.version == "99.0.0" && release.url == url);
+    CHECK(selfUpdateAvailable(release));
+    CHECK(!parseSelfRelease(json("https://example.invalid/Horizon.vpk"), other));
+    CHECK(!parseSelfRelease("{\"message\": \"rate limit\"}", other));
+    release.checkedAt = 123;
+    writeSelfRelease("self.tsv", release);
+    other = readSelfRelease("self.tsv");
+    CHECK(other.version == release.version && other.url == url && other.checkedAt == 123);
+    other.version = appVersion;
+    CHECK(!selfUpdateAvailable(other));
+    other.version = "9/../x";
+    CHECK(!validSelfRelease(other));
+
+    UpdateService s;
+    CHECK(s.start());
+    App a = app(selfTitleId, "99.0.0");
+    installs = 0;
+    // Чужой пакет не сохраняем.
+    CHECK(s.enqueue(a, false) && !finish(s)[0].second);
+    CHECK(!std::filesystem::exists(UpdateService::selfPackagePath("99.0.0")));
+    copyFile("self.zip", "good.zip");
+    CHECK(s.enqueue(a, false) && finish(s)[0].second);
+    CHECK(std::filesystem::exists(UpdateService::selfPackagePath("99.0.0")));
+    CHECK(installs == 0);
+    s.close();
+}
+
 int main() {
     UpdateService::testDownload = fakeDownload;
     UpdateService::testInstall = fakeInstall;
@@ -268,6 +320,8 @@ int main() {
     testIncompleteGameData();
     testBackupsAreRead();
     testMetadataKeepsCoverIndices();
+    testSpaceEstimate();
+    testSelfUpdate();
     std::printf("%s\n", failures ? "install queue: FAIL" : "install queue: PASS");
     return failures ? 1 : 0;
 }

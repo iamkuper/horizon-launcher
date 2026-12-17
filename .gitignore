@@ -18,3 +18,4 @@ __pycache__/
 /assets/fonts/SST*.TTF
 
 /build_suspend_probe/
+self_update.tsv

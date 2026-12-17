@@ -96,6 +96,7 @@ static std::string tr(const std::string &value) {
         {"Update installed", "Обновление установлено"},
         {"Update failed", "Не удалось обновить приложение"},
         {"Install", "Установить"},
+        {"Not enough space", "Недостаточно места"},
         {"Installing", "Идёт установка"},
         {"Installation added to queue", "Установка добавлена в очередь"},
         {"Could not install VPK", "Не удалось поставить VPK в очередь"},

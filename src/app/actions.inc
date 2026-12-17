@@ -345,6 +345,39 @@ auto confirmFullReset = [&]() {
     quit = true;
 };
 
+// Строка «Версия» показывает доступный релиз и ход его загрузки.
+auto selfUpdateLabel = [&]() -> std::string {
+    if (!selfUpdateAvailable(selfRelease))
+        return appVersion;
+    const std::string &version = selfRelease.version;
+    if (updates.isManuallyPaused(selfTitleId))
+        return version + ": " + tr("Download paused");
+    if (updates.isQueued(selfTitleId)) {
+        UpdateProgress p = updates.snapshot();
+        std::string label = (russianUi ? "Загрузка " : "Downloading ") + version;
+        if (p.id == selfTitleId && p.total)
+            label += ": " + std::to_string((int)(p.received * 100 / p.total)) + "%";
+        return label;
+    }
+    if (selfPackageReady)
+        return version + (russianUi ? " в ux0:vpk, установите через VitaShell"
+                                    : " is in ux0:vpk, install it with VitaShell");
+    return std::string(appVersion) + (russianUi ? " - Скачать " : " - Download ") + version;
+};
+auto downloadSelfUpdate = [&]() {
+    if (!selfUpdateAvailable(selfRelease) || selfPackageReady ||
+        updates.resumeDownload(selfTitleId) || updates.isQueued(selfTitleId))
+        return;
+    App self;
+    self.id = selfTitleId;
+    self.title = "Horizon";
+    self.version = appVersion;
+    self.latestVersion = selfRelease.version;
+    self.latestVpkUrl = selfRelease.url;
+    if (!updates.enqueue(self, false))
+        announce("Could not queue update");
+};
+
 auto changeSetting = [&](int direction) {
     int row = selectedSetting();
     if (row >= 0 && row < settingsCount) {
@@ -488,6 +521,7 @@ auto changeSetting = [&](int direction) {
     } else if (row == 20) {
         fullResetConfirm = true;
     } else if (row == 21) {
+        downloadSelfUpdate();
         lastInput = SDL_GetTicks();
     } else if (row == 13) {
         ftp.sample();
