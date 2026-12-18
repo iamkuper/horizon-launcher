@@ -5,7 +5,7 @@
 // Меню поверх игры: «Продолжить» и «Закрыть игру». Во время игры Horizon закрыт, поэтому перед
 // запуском он готовит картинки с названием и обложкой, а показывает их плагин возврата.
 struct GameMenu {
-    static constexpr int coverSize = 128, coverRadius = 5, itemW = 320, itemH = 46, itemGap = 6;
+    static constexpr int coverSize = 104, coverRadius = 5, itemW = 320, itemH = 46;
 
     // Прозрачность символов атласа, 1024 точки в строке. Сохраняется при загрузке шрифта.
     static std::vector<uint8_t> &font() {
@@ -133,37 +133,61 @@ struct GameMenu {
         Builder b;
         if (SDL_Surface *image = roundedCover(cover)) {
             if (image->pitch == coverSize * 4)
-                b.add(menuCover, (screenWidth - coverSize) / 2, 98, coverSize, coverSize, 0, true,
+                b.add(menuCover, (screenWidth - coverSize) / 2, 84, coverSize, coverSize, 0, true,
                       image->pixels);
             SDL_FreeSurface(image);
         }
         {
             const std::string line = fitTextToWidth(title, 24, 760);
             const int width = measure(line, 24);
-            Canvas c((screenWidth - width) / 2, 244, width + 6, 34);
+            Canvas c((screenWidth - width) / 2, 202, width + 6, 34);
             c.text(c.x, c.y, line, 24, 255, true);
             b.add(menuTitle, c);
         }
-        for (int selected = 0; selected < 2; ++selected) {
-            const char *labels[] = {russianUi ? "Продолжить" : "Resume",
-                                    russianUi ? "Закрыть игру" : "Close game"};
-            Canvas c(menuPanelX, menuPanelY, menuPanelW, menuPanelH);
-            for (int i = 0; i < 2; ++i) {
-                const int y = 324 + i * (itemH + itemGap);
-                const bool active = i == selected;
-                if (active)
-                    c.pill((screenWidth - itemW) / 2, y, itemW, itemH, 58);
-                c.text((screenWidth - measure(labels[i], 18)) / 2,
-                       y + itemH / 2 - (int)std::round(32.f * 18 / 58.f), labels[i], 18,
-                       active ? 255 : 180, active);
+        {
+            Canvas pill((screenWidth - itemW) / 2, menuItemY, itemW, itemH);
+            pill.pill(pill.x, pill.y, itemW, itemH, 58);
+            b.add(menuItemPill, pill);
+            // Обычная и выбранная надпись по центру строки.
+            auto item = [&](int id, int row, const std::string &label) {
+                for (int active = 0; active < 2; ++active) {
+                    const int width = measure(label, 18);
+                    Canvas c((screenWidth - width) / 2 - 2,
+                             menuItemY + row * menuItemStep + itemH / 2 -
+                                 (int)std::round(32.f * 18 / 58.f),
+                             width + 8, 26);
+                    c.text(c.x + 2, c.y, label, 18, active ? 255 : 180, active);
+                    b.add(id + active, c);
+                }
+            };
+            item(menuResumeText, menuResume, russianUi ? "Продолжить" : "Resume");
+            item(menuCloseText, menuClose, russianUi ? "Закрыть игру" : "Close game");
+            const char *clocks[][2] = {{"Частота: выкл.", "Clock: off"},
+                                       {"Частота: 60 FPS", "Clock: 60 FPS"},
+                                       {"Частота: 30 FPS", "Clock: 30 FPS"},
+                                       {"Частота: 500 МГц", "Clock: 500 MHz"},
+                                       {"Частота: 444 МГц", "Clock: 444 MHz"}};
+            static_assert(sizeof clocks / sizeof *clocks == gameClockModes);
+            for (int i = 0; i < gameClockModes; ++i)
+                item(menuClockText + 2 * i, menuClock, clocks[i][russianUi ? 0 : 1]);
+            // Стрелки по краям выбранной строки: значение меняют влево и вправо.
+            for (int right = 0; right < 2; ++right) {
+                const int w = 7, h = 12;
+                Canvas c(screenWidth / 2 + (right ? itemW / 2 - 22 - w : -itemW / 2 + 22),
+                         menuItemY + menuClock * menuItemStep + (itemH - h) / 2, w, h);
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x) {
+                        const float edge = std::fabs(y + .5f - h / 2.f) * w / (h / 2.f);
+                        c.put(c.x + (right ? w - 1 - x : x), c.y + y,
+                              std::clamp(x + 1.f - edge, 0.f, 1.f) * 230 / 255.f);
+                    }
+                b.add(right ? menuArrowRight : menuArrowLeft, c);
             }
-            // Игра закрывается сразу, поэтому предупреждаем до нажатия.
-            if (selected == menuClose) {
-                const std::string warning = russianUi ? "Несохраненный прогресс будет потерян"
-                                                      : "Unsaved progress will be lost";
-                c.text((screenWidth - measure(warning, 14)) / 2, 438, warning, 14, 190);
-            }
-            b.add(selected == menuClose ? menuPanelClose : menuPanelResume, c);
+            const std::string warning = russianUi ? "Несохраненный прогресс будет потерян"
+                                                  : "Unsaved progress will be lost";
+            Canvas c((screenWidth - measure(warning, 14)) / 2, 438, measure(warning, 14) + 6, 20);
+            c.text(c.x, c.y, warning, 14, 190);
+            b.add(menuWarning, c);
         }
         {
             const std::string choose = russianUi ? "Выбрать" : "Select",
@@ -197,10 +221,34 @@ struct GameMenu {
             for (int i = 0; i < std::min((int)downloads.size(), (int)menuLoadTitles); ++i)
                 b.word(menuLoadTitle + i, y, fitTextToWidth(downloads[i], size, 200), size, 230);
         }
-        b.word(menuPlayPrefix, 280, russianUi ? "Время в игре: " : "Playing for ", 15, 190);
-        b.word(menuPlayLess, 280, duration(0), 15, 190);
-        b.word(menuPlayHours, 280, russianUi ? " ч " : " h ", 15, 190);
-        b.word(menuPlayMinutes, 280, russianUi ? " мин" : " min", 15, 190);
+        b.word(menuPlayPrefix, 238, russianUi ? "Время в игре: " : "Playing for ", 15, 190);
+        b.word(menuPlayLess, 238, duration(0), 15, 190);
+        b.word(menuPlayHours, 238, russianUi ? " ч " : " h ", 15, 190);
+        b.word(menuPlayMinutes, 238, russianUi ? " мин" : " min", 15, 190);
+        {
+            // Теги в нижних углах такие же, как тег загрузки, и по центру вровень с подсказками.
+            const int top = 496, h = 28, icon = 14, size = 13, lead = 12 + icon + 6;
+            const int y = top + h / 2 - (int)std::round(32.f * size / 58.f);
+            Canvas fps(0, top, h, h);
+            fps.pill(0, top, h, h, 46);
+            b.add(menuFpsPill, fps, 12);
+            Canvas cpu(0, top, 2 * (lead + 2), h);
+            cpu.pill(0, top, cpu.w, h, 46);
+            // Значок процессора: корпус с кристаллом и по два вывода с каждой стороны.
+            for (int j = 0; j < icon; ++j)
+                for (int i = 0; i < icon; ++i) {
+                    const int edge = std::min({i, j, icon - 1 - i, icon - 1 - j});
+                    const bool pin = edge < 2 && (i == 4 || i == 9 || j == 4 || j == 9);
+                    if (pin || edge == 2 || edge >= 5)
+                        cpu.put(12 + i, top + (h - icon) / 2 + j, 230 / 255.f);
+                }
+            b.add(menuCpuPill, cpu, lead);
+            b.word(menuFps, y, " FPS", size, 230);
+            b.word(menuMhz, y, russianUi ? " МГц" : " MHz", size, 230);
+            for (int i = 0; i < 10; ++i)
+                b.word(menuDigitInfo + i, y, std::string(1, (char)('0' + i)), size, 230);
+            b.word(menuPoint, y, russianUi ? "," : ".", size, 230);
+        }
         b.word(menuColon, 29, ":", 20, 230);
         {
             Canvas c(863, 29, 47, 21);
@@ -215,7 +263,7 @@ struct GameMenu {
         for (int i = 0; i < 10; ++i) {
             const std::string digit(1, (char)('0' + i));
             b.word(menuDigitClock + i, 29, digit, 20, 230);
-            b.word(menuDigitPlay + i, 280, digit, 15, 190);
+            b.word(menuDigitPlay + i, 238, digit, 15, 190);
             Canvas c(0, batteryY, 12, 15);
             batteryGlyph(c, 0, i);
             b.add(menuDigitBattery + i, c, boldWidth(digit, 11));
@@ -238,21 +286,9 @@ struct GameMenu {
             b.add(menuWifi + bars - 1, c);
         }
         {
-            Canvas c(nx, ny, 17, 17);
-            auto line = [&](float x0, float y0, float x1, float y1) {
-                const int steps = (int)std::max(std::fabs(x1 - x0), std::fabs(y1 - y0));
-                for (int i = 0; i <= steps; ++i) {
-                    const int x = (int)std::round(x0 + (x1 - x0) * i / steps),
-                              y = (int)std::round(y0 + (y1 - y0) * i / steps);
-                    if (x < c.w && y < c.h)
-                        c.alpha[(size_t)(y * c.w + x)] = 230;
-                }
-            };
-            line(8, 0, 8, 16);
-            line(8, 5, 1, 9);
-            line(8, 5, 15, 9);
-            line(8, 12, 4, 15);
-            line(8, 12, 12, 15);
+            Canvas c(nx - 1, ny - 4, PlaneIcon::size, PlaneIcon::size);
+            for (size_t i = 0; i < c.alpha.size(); ++i)
+                c.alpha[i] = (uint8_t)(PlaneIcon::alpha()[i] * 230 / 255);
             b.add(menuPlane, c);
         }
         MenuArt &art = b.art();

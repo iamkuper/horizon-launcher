@@ -252,9 +252,22 @@ static void scanVpkRoot(const std::string &root, std::vector<App> &result,
 }
 #endif
 
+#ifdef __vita__
+// Журналы нужны только для разбора сбоев, обычно их нет. Включает пустой файл, общий с плагинами.
+static bool loggingEnabled() {
+    static const bool enabled = [] {
+        SceIoStat stat;
+        return sceIoGetstat("ux0:data/Horizon/log.enable", &stat) >= 0;
+    }();
+    return enabled;
+}
+#endif
+
 // Записывает отметки этапов запуска для диагностики задержек.
 static void traceAppTransition(const char *stage, const char *detail = "") {
 #ifdef __vita__
+    if (!loggingEnabled())
+        return;
     FILE *file = std::fopen(HORIZON_DATA_DIR "/launch.log", "a");
     if (!file)
         return;
@@ -281,8 +294,15 @@ struct StartupTrace {
     void begin() {
         startedUs = sceKernelGetSystemTimeWide();
         sceIoMkdir(HORIZON_DATA_DIR "", 0777);
-        // Прошлый лог нужен, чтобы разобрать зависание после перезапуска.
         sceIoRemove(HORIZON_DATA_DIR "/startup_prev.log");
+        if (!loggingEnabled()) {
+            // Остались от прежних версий.
+            sceIoRemove(HORIZON_DATA_DIR "/startup.log");
+            sceIoRemove(HORIZON_DATA_DIR "/launch.log");
+            sceIoRemove("ux0:data/Horizon/updater.log");
+            return;
+        }
+        // Прошлый лог нужен, чтобы разобрать зависание после перезапуска.
         sceIoRename(HORIZON_DATA_DIR "/startup.log", HORIZON_DATA_DIR "/startup_prev.log");
         fd = sceIoOpen(HORIZON_DATA_DIR "/startup.log", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC,
                        0777);

@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 export VITASDK="$PWD/../prototype/third_party/vita/vitasdk"
 export PATH="$VITASDK/bin:$PATH"
-# 0.8.9 -> 00.89
+# 0.9.0 -> 00.90
 APP_VER=$(sed -n 's/^#define HORIZON_VERSION "\([0-9]\)\.\([0-9]\)\.\([0-9]\)"$/0\1.\2\3/p' src/modules/common.h)
 # Сборка с другой версией для проверки обновления: HORIZON_TEST_VERSION=0.8.5 ./build_vita.sh
 if [ -n "${HORIZON_TEST_VERSION:-}" ]; then

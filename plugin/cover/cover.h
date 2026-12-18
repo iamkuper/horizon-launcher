@@ -32,6 +32,20 @@ int horizonLaunchCover(int limitMs);
 // Вызывает плагин возврата при включении приставки: LiveArea и ее звук скрыты до первых кадров
 // Horizon, но не дольше limitMs. Отменяет horizonCoverOff.
 int horizonBootCover(int limitMs);
+// Вызывает плагин возврата. Игра из horizonCoverArm: 1 - процесс жив, 0 - завершился,
+// -1 - неизвестно. Список приложений оболочки вокруг сна ее теряет, а ядро знает точно.
+int horizonGameAlive(void);
+// Вызывает плагин возврата после horizonCoverArm. mode из clock.h. Возвращает доступный предел в МГц
+// или -1, если частоту менять нельзя. Действует, только пока игра на экране.
+int horizonClockMode(int mode);
+// Для журнала: средний FPS, частота, всего кадров, сколько придержано, есть ли ожидание экрана,
+// выбранный режим: его меняют и в меню поверх игры.
+enum { horizonInfoFps, horizonInfoMhz, horizonInfoFrames, horizonInfoHeld, horizonInfoScreen,
+       horizonInfoMode, horizonInfoRepeated,
+       horizonInfoSpare, horizonInfoGoal, // Запас в процентах и кадры x10, с которыми плагин смирился.
+       // Итог адаптивного режима: просадки, смены частоты и окна измерения на каждой ступени.
+       horizonInfoLows, horizonInfoChanges, horizonInfoLevels };
+int horizonClockInfo(int what);
 
 // Подключен ли вызов. Если модуля ядра нет или он прежний, обращение к его функции роняет приложение,
 // поэтому сначала ищем в ней команду системного вызова: movw r12, #номер; svc 0; bx lr.

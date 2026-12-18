@@ -18,7 +18,7 @@ make -s -C build_vita/cover-stubs
 
 arm-vita-eabi-gcc $FLAGS \
     plugin/return/main.c -o build_vita/horizon-return.elf \
-    -Lbuild_vita/cover-stubs -lHorizonCover_stub_weak -lSceVshBridge_stub \
+    -Lbuild_vita/cover-stubs -lHorizonCover_stub_weak -lSceVshBridge_stub -lSceWlanBt_stub_weak -lSceBt_stub_weak \
     -lSceSysmem_stub -lScePower_stub -lSceRtc_stub -lSceRegistryMgr_stub -ltaihen_stub -lSceAppMgr_stub -lSceCtrl_stub -lSceLibKernel_stub -lSceIofilemgr_stub -lSceKernelThreadMgr_stub -lgcc
 vita-elf-create -e plugin/return/exports.yml build_vita/horizon-return.elf build_vita/horizon-return.velf
 vita-make-fself -c build_vita/horizon-return.velf build_vita/horizon-return.suprx

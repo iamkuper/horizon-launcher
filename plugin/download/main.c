@@ -27,6 +27,7 @@
 #define LIST FOLDER "/download.list" // Пишет и удаляет Horizon.
 #define LOCK FOLDER "/download.lock" // Есть, пока плагин работает с файлами.
 #define OFF FOLDER "/download.off"
+#define LOGGING FOLDER "/log.enable" // Пустой файл включает журналы.
 #define LOG FOLDER "/download.log"
 #define HORIZON "VLCH00001"
 
@@ -52,6 +53,7 @@ extern SceClibMspace heapSpace;
 extern unsigned heapUsed, heapPeak, heapFailed;
 
 static volatile int running = 1;
+static int logging;
 static SceUID worker = -1;
 
 static struct {
@@ -97,12 +99,16 @@ static void writeText(const char *path, const char *text, int flags) {
 }
 
 static void note(const char *text, int value) {
+    if (!logging)
+        return;
     char line[160];
     sceClibSnprintf(line, sizeof line, "%u %s %d 0x%08X\n", ticks(), text, value, value);
     writeText(LOG, line, SCE_O_APPEND);
 }
 
 static void noteText(const char *text, const char *value) {
+    if (!logging)
+        return;
     char line[256];
     sceClibSnprintf(line, sizeof line, "%u %s %s\n", ticks(), text, value ? value : "-");
     writeText(LOG, line, SCE_O_APPEND);
@@ -538,7 +544,11 @@ int module_start(SceSize size, const void *data) {
     sceIoRemove(LIST);
     if (skipHeld() || exists(OFF))
         return SCE_KERNEL_START_NO_RESIDENT;
-    writeText(LOG, "Horizon Download 1\n", SCE_O_TRUNC);
+    logging = exists(LOGGING);
+    if (logging)
+        writeText(LOG, "Horizon Download 1\n", SCE_O_TRUNC);
+    else
+        sceIoRemove(LOG);
     worker = sceKernelCreateThread("horizon_download", work, 0x10000100, stackSize, 0, 0, NULL);
     if (worker < 0 || sceKernelStartThread(worker, 0, NULL) < 0) {
         if (worker >= 0)

@@ -1052,16 +1052,15 @@ if (storeIntroPhase == 3) {
         SDL_SetTextureAlphaMod(storeIntroIcon, 255);
     }
 }
-if (showStats && !screenDimmed) {
+if (settings.showClocks && !idleDisplayOff) {
     char stats[96];
-    snprintf(stats, sizeof stats, "%d fps  idle %u ms  CPU %d  BUS %d  GPU %d  XBAR %d", statsFps,
-             (unsigned)(now - lastInput), clocks.armNow, clocks.busNow, clocks.gpuNow,
+    snprintf(stats, sizeof stats, "%.2f fps  CPU %d  BUS %d  GPU %d  XBAR %d", statsFps,
+             clocks.armNow, clocks.busNow, clocks.gpuNow,
              clocks.xbarNow);
     text(948 - textWidth(stats, 11), 524, stats, 11, {160, 255, 160, 220});
 }
 const auto perfRenderEnd = perfTrace.stamp();
 lastWork = SDL_GetTicks() - loopStart;
-const int64_t frameWorkUs = PerformanceTrace::clockUs() - loopStartUs;
 const int64_t frameBudgetUs = settings.fpsLimit ? 16667 : 33333;
 if (!shot) {
     // Отсчет от начала прошлого вывода: время самого вывода тоже входит в кадр.
@@ -1104,11 +1103,11 @@ if (!menuBackdrop.empty()) {
     const time_t clock = time(nullptr);
     const struct tm *local = localtime(&clock);
     // На Mac нет данных о Wi-Fi, поэтому показываем пример сигнала.
-    const MenuStatus status{local->tm_hour, local->tm_min, deviceStatus.battery, 3, 0, 85,
-                            menuDownload ? 0 : -1, 41, 65};
+    const MenuStatus status{local->tm_hour, local->tm_min, deviceStatus.battery, 3, previewPlane, 85,
+                            menuDownload ? 0 : -1, 41, 65, 5994, 444};
     MenuPlaces places, panel;
     menuLayout(&places, menu, &status);
-    menuPanel(&panel, menu, menuItem);
+    menuPanel(&panel, menu, menuItem, menuClockMode);
     std::vector<uint32_t> pixels((size_t)(game->w * game->h));
     for (int y = 0; y < game->h; ++y) {
         uint32_t *row = &pixels[(size_t)(y * game->w)];
@@ -1122,7 +1121,6 @@ if (!menuBackdrop.empty()) {
 }
 #endif
 const auto perfPresentStart = perfTrace.stamp();
-const int64_t previousPresentUs = presentStartUs;
 presentStartUs = PerformanceTrace::clockUs();
 SDL_RenderPresent(renderer);
 const auto perfPresentEnd = perfTrace.stamp();
@@ -1151,16 +1149,6 @@ if (!firstUiPresentLogged) {
     Uint32 done = SDL_GetTicks();
     lastPresent = done;
     lastPresentedDimmed = screenDimmed;
-    // Частоту подбираем только по кадрам, идущим подряд: после ожидания промежуток не показателен.
-    const int64_t interval = presentStartUs - previousPresentUs;
-    if (!frameContinuous || interval > 250000 || clocks.mode != PowerClocks::modeActive)
-        clocks.frames.pause();
-    else if (clocks.frames.frame(presentStartUs, interval, frameWorkUs, frameBudgetUs)) {
-        char name[32];
-        std::snprintf(name, sizeof name, "clock.arm.%d", FrameClock::at(clocks.frames.level).arm);
-        perfTrace.mark(name);
-    }
-    frameContinuous = true;
     dimRedrawPending = false;
     statsFrames++;
 }

@@ -3,21 +3,23 @@
 #ifndef HORIZON_MENU_H
 #define HORIZON_MENU_H
 #include <stdint.h>
+#include "clock.h"
 
 enum {
-    menuMagic = 0x324E4D48, // HMN2
+    menuMagic = 0x354E4D48, // HMN5
     menuWidth = 960,
     menuHeight = 544,
     menuArtLimit = 384 * 1024,
     menuKeep = 38, // 15% яркости от 256: игра затемнена на 85%.
     // Часть экрана, которая меняется при выборе пункта.
-    menuPanelX = 310, menuPanelY = 318, menuPanelW = 340, menuPanelH = 146,
+    menuPanelX = 310, menuPanelY = 274, menuPanelW = 340, menuPanelH = 190,
+    menuItemY = 280, menuItemStep = 52,
     menuPlacesLimit = 64,
     menuLoadTitles = 12 // Названия загрузок, остальные показываем без названия.
 };
 
 enum MenuSpriteId {
-    menuCover, menuTitle, menuPanelResume, menuPanelClose, menuHints,
+    menuCover, menuTitle, menuHints,
     menuPlayPrefix, menuPlayLess, menuPlayHours, menuPlayMinutes,
     // Тег загрузки: подложка со значком растягивается по середине под длину строки.
     menuLoadPill, menuLoadGap, menuLoadPercent, menuLoadLess, menuLoadHours, menuLoadMinutes,
@@ -28,10 +30,16 @@ enum MenuSpriteId {
     menuDigitBattery = menuDigitPlay + 10,
     menuDigitLoad = menuDigitBattery + 10,
     menuLoadTitle = menuDigitLoad + 10,
-    menuSpriteCount = menuLoadTitle + menuLoadTitles
+    // Нижние углы: средний FPS слева, частота процессора справа.
+    menuFpsPill = menuLoadTitle + menuLoadTitles, menuFps, menuCpuPill, menuMhz, menuDigitInfo,
+    menuPoint = menuDigitInfo + 10, // Запятая дробного числа.
+    // Пункты. Подложка ставится под выбранный, надписи есть обычные и выбранные.
+    menuItemPill, menuWarning, menuArrowLeft, menuArrowRight,
+    menuResumeText, menuCloseText = menuResumeText + 2, menuClockText = menuCloseText + 2,
+    menuSpriteCount = menuClockText + 2 * gameClockModes
 };
 
-enum { menuResume, menuClose };
+enum { menuResume, menuClock, menuClose, menuItems };
 
 typedef struct {
     int16_t x, y, w, h; // Место на экране 960x544; у цифр x не используется.
@@ -50,7 +58,44 @@ typedef struct {
     int hour, minute, battery, wifi, plane, played; // wifi 0..4, played в минутах.
     // Загрузка: номер названия или -1, если ничего не качается. Процент и минуты: -1, если неизвестны.
     int load, percent, left;
+    int fps, mhz; // Заполняет модуль ядра, 0: неизвестно. FPS в сотых.
 } MenuStatus;
+
+// Средний FPS за последние секунды игры. Перерывы (меню, сон, свернутая игра) не считаются.
+enum { menuFpsParts = 10, menuFpsPartUs = 1000000, menuFpsGapUs = 1500000 };
+typedef struct {
+    int64_t last, from;
+    uint32_t frames[menuFpsParts], time[menuFpsParts]; // Время в микросекундах.
+    uint32_t count, next;
+} MenuFps;
+
+static inline void menuFpsFrame(MenuFps *f, int64_t now) {
+    if (!f->last || now < f->last || now - f->last > menuFpsGapUs) {
+        f->from = now;
+        f->count = 0;
+    } else {
+        f->count++;
+        if (now - f->from >= menuFpsPartUs) {
+            f->frames[f->next] = f->count;
+            f->time[f->next] = (uint32_t)(now - f->from);
+            f->next = (f->next + 1) % menuFpsParts;
+            f->from = now;
+            f->count = 0;
+        }
+    }
+    f->last = now;
+}
+
+// В сотых долях кадра в секунду.
+static inline int menuFpsAverage(const MenuFps *f) {
+    uint32_t frames = 0, us = 0;
+    for (int i = 0; i < menuFpsParts; i++) {
+        frames += f->frames[i];
+        us += f->time[i];
+    }
+    const uint32_t ms = us / 1000;
+    return ms ? (int)((frames * 100000 + ms / 2) / ms) : 0;
+}
 
 typedef struct {
     const MenuSprite *sprite;
@@ -132,6 +177,31 @@ static inline int menuClamp(int value, int low, int high) {
     return value < low ? low : value > high ? high : value;
 }
 
+// Число в сотых: целая часть, запятая и всегда два знака, чтобы ширина не прыгала.
+static inline int menuFraction(MenuPlaces *p, const MenuArt *art, int digits, int value, int x) {
+    x = menuNumber(p, art, digits, value / 100, 1, x);
+    if (p)
+        menuPut(p, art, menuPoint, x);
+    return menuNumber(p, art, digits, value % 100, 2, x + art->sprites[menuPoint].advance);
+}
+
+// Тег в нижнем углу: подложка, число и единица. Прижат к left или, если задан, к right.
+static inline void menuTag(MenuPlaces *p, const MenuArt *art, int pill, int unit, int value, int hundredths,
+                           int left, int right) {
+    const MenuSprite *s = &art->sprites[pill];
+    const int width = s->advance +
+                      (hundredths ? menuFraction(0, art, menuDigitInfo, value, 0)
+                                  : menuNumber(0, art, menuDigitInfo, value, 1, 0)) +
+                      art->sprites[unit].advance + 12;
+    const int x = right ? right - width : left, place = p->count;
+    menuPut(p, art, pill, x);
+    if (place < p->count)
+        p->items[place].stretch = menuClamp(width - s->w, 0, menuWidth);
+    menuPut(p, art, unit,
+            hundredths ? menuFraction(p, art, menuDigitInfo, value, x + s->advance)
+                       : menuNumber(p, art, menuDigitInfo, value, 1, x + s->advance));
+}
+
 // Раскладывает все, кроме пунктов.
 static inline void menuLayout(MenuPlaces *p, const MenuArt *art, const MenuStatus *status) {
     static const int plain[] = {menuCover, menuTitle, menuHints, menuBattery};
@@ -184,12 +254,31 @@ static inline void menuLayout(MenuPlaces *p, const MenuArt *art, const MenuStatu
         menuPut(p, art, menuPlane, s[menuPlane].x);
     else if (status->wifi > 0)
         menuPut(p, art, menuWifi + menuClamp(status->wifi, 1, 4) - 1, s[menuWifi].x);
+    if (status->fps > 0)
+        menuTag(p, art, menuFpsPill, menuFps, menuClamp(status->fps, 1, 99999), 1, 50, 0);
+    if (status->mhz > 0) // Правый край вровень с батареей.
+        menuTag(p, art, menuCpuPill, menuMhz, menuClamp(status->mhz, 1, 999), 0, 0, 910);
 }
 
-static inline void menuPanel(MenuPlaces *p, const MenuArt *art, int selected) {
-    const int id = selected == menuClose ? menuPanelClose : menuPanelResume;
+// clock - выбранная частота в игре, значения из clock.h.
+static inline void menuPanel(MenuPlaces *p, const MenuArt *art, int selected, int clock) {
+    const int texts[menuItems] = {menuResumeText,
+                                  menuClockText + 2 * menuClamp(clock, 0, gameClockModes - 1),
+                                  menuCloseText};
     p->count = 0;
-    menuPut(p, art, id, art->sprites[id].x);
+    const int pill = p->count;
+    menuPut(p, art, menuItemPill, art->sprites[menuItemPill].x);
+    if (pill < p->count)
+        p->items[pill].y += selected * menuItemStep;
+    for (int i = 0; i < menuItems; i++)
+        menuPut(p, art, texts[i] + (i == selected), art->sprites[texts[i] + (i == selected)].x);
+    if (selected == menuClock) {
+        menuPut(p, art, menuArrowLeft, art->sprites[menuArrowLeft].x);
+        menuPut(p, art, menuArrowRight, art->sprites[menuArrowRight].x);
+    }
+    // Игра закрывается сразу, поэтому предупреждаем до нажатия.
+    if (selected == menuClose)
+        menuPut(p, art, menuWarning, art->sprites[menuWarning].x);
 }
 
 static inline void menuDim(uint32_t *row, int count) {

@@ -1,7 +1,6 @@
 // Обработка событий и обновление состояния за кадр.
 const auto perfUpdateStart = perfTrace.stamp();
 Uint32 loopStart = SDL_GetTicks();
-const int64_t loopStartUs = PerformanceTrace::clockUs();
 bool redraw = firstRender || shot || testControls || testCategory || testLaunch || testSettings ||
               testLanguage;
 // Не конкурируем с первым кадром за CPU и ввод-вывод при декодировании обложек.
@@ -1251,6 +1250,7 @@ if (SDL_TICKS_PASSED(now, nextStatusUpdate)) {
         }
         Uint32 statusInterval = screenDimmed ? 5000u : (ftpIdle ? 15000u : 3000u);
         nextStatusUpdate = now + statusInterval;
+        updated.airplaneMode |= previewPlane;
         if (updated.battery != deviceStatus.battery || updated.network != deviceStatus.network ||
             wifiBars(updated.wifiPercent) != wifiBars(deviceStatus.wifiPercent) ||
             updated.charging != deviceStatus.charging ||

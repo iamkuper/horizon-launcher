@@ -42,6 +42,23 @@ int main(void) {
         for (int i = 0; i < 200; i++)
             opens += step(0, 0, 0, 0) == returnOpen;
         assert(opens == returnTries && r.state == returnIdle);
+        // Сон во время игры: пропажа из списка сразу после пробуждения не считается закрытием.
+        play();
+        step(0, 0, 0, 0);
+        now += 3600000;
+        ReturnInput wake = {0};
+        wake.woke = 1;
+        assert(returnStep(&r, &wake, now) == returnNothing);
+        for (int i = 0; i < 40; i++)
+            assert(step(0, 0, 0, 0) == returnNothing);
+        assert(step(0, 1, 0, 0) == returnNothing && r.state == returnPlaying);
+        // Игра действительно закрылась во сне: Horizon откроется чуть позже.
+        wake.woke = 1;
+        assert(returnStep(&r, &wake, now) == returnNothing);
+        const unsigned woken = now;
+        while (step(0, 0, 0, 0) != returnOpen)
+            assert(now - woken <= returnWakeWait);
+        assert(now - woken >= returnWakeWait);
         // Кнопка отмены и другое приложение.
         play();
         assert(step(0, 0, 0, 1) == returnNothing && r.state == returnIdle);

@@ -26,3 +26,6 @@ HorizonCover:
       functions:
         - horizonLaunchCover
         - horizonBootCover
+        - horizonGameAlive
+        - horizonClockMode
+        - horizonClockInfo

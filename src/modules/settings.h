@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../../plugin/cover/clock.h"
+#include "../../plugin/return/radio.h"
+
 // Настройки лаунчера и их сохранение.
 
 static constexpr int settingsCount = 12;
@@ -11,7 +14,10 @@ enum AutoUpdate { autoOff, autoOn, autoOnCharge };
 struct Settings {
     int values[settingsCount] = {1, 0, 1, 1, 1, 2, 2, 0, 1, 1, 1, 0};
     int hideSystemApps = 0, ftpIdleTimeout = 5, fpsLimit = 1, hideEmptyCategories = 1,
-        autoDownloadUpdates = 0, autoInstallUpdates = 0, showHiddenApps = 0, startAtBoot = 0;
+        autoDownloadUpdates = 0, autoInstallUpdates = 0, showHiddenApps = 0, startAtBoot = 0,
+        showClocks = 0, // Отладочная строка с частотами поверх интерфейса.
+        gameClock = gameClock60, // Частота процессора в играх, значения из plugin/cover/clock.h.
+        gameRadio = gameRadioPlane; // Сеть в играх, значения из plugin/return/radio.h.
 };
 // Выбирает один из двух поддерживаемых языков без диалога при первом запуске.
 static int systemDefaultLanguage() {
@@ -58,7 +64,7 @@ static const char *settingNames[] = {"Start category",
                                      "About Horizon",
                                      "Version"};
 static const int settingCounts[] = {6, 4, 2, 2, 2, 5, 6, 6, 2, 2, 2, 2};
-static constexpr int localSettingCount = 31;
+static constexpr int localSettingCount = 34;
 static const char *localSettingNames[] = {"System applications",
                                           "FTP idle timeout",
                                           "Frame rate",
@@ -74,7 +80,10 @@ static const char *localSettingNames[] = {"System applications",
                                           "Browser transfer",
                                           "Exit to LiveArea",
                                           "Start with the console",
-                                          "Horizon plugins"};
+                                          "Horizon plugins",
+                                          "Show clock speeds",
+                                          "Adaptive clock in games",
+                                          "Wi-Fi in games"};
 struct SettingGroup {
     const char *name;
     const int *rows;
@@ -82,14 +91,14 @@ struct SettingGroup {
 };
 static const int settingsLibraryRows[] = {0, 1, 15, 25, 18};
 static const int settingsAppearanceRows[] = {11, 3, 2, 17};
-static const int settingsPowerRows[] = {5, 6, 7};
-static const int settingsNetworkRows[] = {22, 23, 27, 8, 16};
+static const int settingsPowerRows[] = {5, 6, 7, 32, 31};
+static const int settingsNetworkRows[] = {33, 22, 23, 27, 8, 16};
 static const int settingsStorageRows[] = {24, 26, 12};
 static const int settingsSystemRows[] = {21, 30, 29, 13, 28, 14, 20};
 static const SettingGroup settingsGroups[] = {{"Library", settingsLibraryRows, 5},
                                               {"Screen & Interface", settingsAppearanceRows, 4},
-                                              {"Power & Brightness", settingsPowerRows, 3},
-                                              {"Network", settingsNetworkRows, 5},
+                                              {"Power & Brightness", settingsPowerRows, 5},
+                                              {"Network", settingsNetworkRows, 6},
                                               {"Storage", settingsStorageRows, 3},
                                               {"System", settingsSystemRows, 7}};
 static constexpr int settingsGroupCount = sizeof(settingsGroups) / sizeof(settingsGroups[0]);
@@ -127,6 +136,12 @@ static Settings readSettings(const std::string &path) {
             result.autoInstallUpdates = value;
         else if (key == "start_at_boot" && value >= 0 && value < 2)
             result.startAtBoot = value;
+        else if (key == "show_clocks" && value >= 0 && value < 2)
+            result.showClocks = value;
+        else if (key == "game_clock" && value >= 0 && value < gameClockModes)
+            result.gameClock = value;
+        else if (key == "game_wifi" && value >= 0 && value < gameRadioModes)
+            result.gameRadio = value;
         else if (key == "auto_update" && value >= 0 && value < 2) {
             result.autoDownloadUpdates = value;
             result.autoInstallUpdates = value;
@@ -155,7 +170,10 @@ static bool saveSettings(const std::string &path, const Settings &settings) {
           << "hide_empty_categories " << settings.hideEmptyCategories << '\n'
           << "auto_download_updates " << settings.autoDownloadUpdates << '\n'
           << "auto_install_updates " << settings.autoInstallUpdates << '\n'
-          << "start_at_boot " << settings.startAtBoot << '\n';
+          << "start_at_boot " << settings.startAtBoot << '\n'
+          << "show_clocks " << settings.showClocks << '\n'
+          << "game_clock " << settings.gameClock << '\n'
+          << "game_wifi " << settings.gameRadio << '\n';
         f.flush();
         if (!f) {
             f.close();
@@ -199,6 +217,17 @@ static std::string settingValue(const Settings &settings, int row) {
         return tr(settings.showHiddenApps ? "Show" : "Hide");
     if (row == 29)
         return tr(settings.startAtBoot ? "On" : "Off");
+    if (row == 31)
+        return tr(settings.showClocks ? "On" : "Off");
+    if (row == 32) {
+        const char *options[gameClockModes] = {"Off", "Target 60 FPS", "Target 30 FPS",
+                                               "Always 500 MHz", "Always 444 MHz"};
+        return tr(options[settings.gameClock]);
+    }
+    if (row == 33) {
+        const char *options[gameRadioModes] = {"Wi-Fi on", "Wi-Fi off", "Airplane mode"};
+        return tr(options[settings.gameRadio]);
+    }
     if (row == 24)
         return formatSystemStorageLabel(readStorageInfo());
     if (row == 0)

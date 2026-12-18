@@ -12,6 +12,7 @@
 #include <psp2kern/kernel/threadmgr.h>
 #include <taihen.h>
 
+#include "clock.h"
 #include "cover.h"
 #include "menu.h"
 
@@ -22,6 +23,7 @@ static SceUID soundHook = -1;
 static int (*soundConfig)(int port, int type);
 static SceUID frameHook = -1, eventHandler = -1;
 static volatile SceUID shell, game, gameGuid;
+static volatile int gameExited;
 static volatile int hidden, launching; // launching: ждем кадров игры, а не Horizon.
 static volatile SceUID launcher;
 static volatile SceInt64 limitUs, until, appSince;
@@ -35,10 +37,16 @@ enum {
     frontUs = 1500000,       // Игра без новых кадров считается свернутой.
     closeLimitUs = 5000000,
     releaseLimitUs = 700000,
+    sleepLimitUs = 5000000,  // Столько ждем сна после кнопки питания, потом возвращаем картинку.
+    clockQuietUs = 3000000,
+    clockCheckUs = 500000,
+    clockAliveUs = 1000000,  // Без новых кадров столько частоту еще держим.
+    powerHoldUs = 1500000,   // Дольше: это меню выключения, а не сон.
     homeAliveUs = 3000000,   // Horizon молчит дольше: он занят или завис, PS отдаем системе.
     suspendStatus = 0x1C
 };
 // Функции SceProcessmgr: номера отличаются в прошивках до 3.60 и после.
+int module_get_offset(SceUID pid, SceUID module, int segment, size_t offset, uintptr_t *address);
 int module_get_export_func(SceUID pid, const char *module, uint32_t library, uint32_t nid,
                            uintptr_t *function);
 static int (*suspendProcess)(SceUID pid, int status);
@@ -50,10 +58,35 @@ static uint32_t *backup, *line;
 static volatile int menuRunning, artReady, listening, menuOpen, closeChosen, menuFailed, menuErrorCode;
 static volatile SceUID suspended;
 static volatile SceInt64 frameAt, closingUntil;
+static volatile SceInt64 sleepingUntil; // Меню закрыла кнопка питания: до сна вместо игры черный экран.
 static volatile SceUID home, homeGuid, homeCaller;
 static volatile SceInt64 homeSeenAt;
 static volatile int homeListening, homePressed;
 static MenuStatus status;
+static MenuFps fps;
+static int (*cpuClock)(void);
+static int cpuMhz;
+// Частота процессора в игре. clockBase - какой она была до нас, 0: сейчас не управляем.
+static int (*setCpuClock)(int mhz);
+static int (*waitScreen)(void); // Ждет обновления экрана.
+static volatile SceInt64 freshAt; // Последний новый кадр. frameAt считает и повторы.
+static volatile uint32_t framesRepeated;
+static volatile int clockSpare; // Запас в последнем окне измерения.
+static volatile uint32_t framesHeld, heldUs; // Сколько кадров и времени придержано.
+static int (*setCpuMultiplier)(int multiplier, int divider);
+static volatile uint32_t *clockRegisters; // Множитель и делитель процессора.
+static uint32_t *clockSaved; // Частота и множитель, которые помнит ScePower.
+static GameClock gameClock;
+static volatile int clockMode, clockReset;
+static volatile SceInt64 clockQuietUntil;
+static volatile uint32_t frameCount;
+// Графика и шина на верхних ступенях. graphicsBase[0]: 0, если не подняты.
+enum { graphicsMhz = 222, busMhz = 222, xbarMhz = 166 };
+static int (*getGraphics)(int *a, int *b), (*setGraphics)(int a, int b);
+static int (*getBus)(void), (*setBus)(int mhz), (*getXbar)(void), (*setXbar)(int mhz);
+static int graphicsBase[4];
+static SceUID clockBlock = -1;
+static int clockBase, clockSet, clockRefused;
 static MenuPlaces places;
 static SceDisplayFrameBuf screen;
 static int selected;
@@ -74,7 +107,7 @@ static int copyRow(int y, int x, int count, int store) {
 static int drawPanel(void) {
     const MenuArea area = menuPanelArea(screen.width, screen.height);
     MenuPlaces panel;
-    menuPanel(&panel, art, selected);
+    menuPanel(&panel, art, selected, clockMode);
     for (int y = 0; y < area.h; y++) {
         memcpy(line, backup + y * area.w, area.w * 4);
         menuBlendRow(art, &panel, screen.width, screen.height, area.y + y, area.x, area.w, line);
@@ -104,7 +137,10 @@ static int drawMenu(void) {
     const MenuArea area = menuPanelArea(screen.width, screen.height);
     if (area.w * area.h * 4 > backupSize)
         return -4;
-    menuLayout(&places, art, &status);
+    MenuStatus shown = status;
+    shown.fps = menuFpsAverage(&fps);
+    shown.mhz = cpuMhz;
+    menuLayout(&places, art, &shown);
     for (int y = 0; y < (int)screen.height; y++) {
         if ((result = copyRow(y, 0, screen.width, 0)) < 0)
             return result;
@@ -122,6 +158,7 @@ static int drawMenu(void) {
 static void openMenu(void) {
     const SceUID pid = gameGuid ? gameGuid : game;
     int result = -1;
+    cpuMhz = cpuClock ? cpuClock() : 0; // До остановки игры: при ней частота настоящая.
     if (pid > 0 && (result = suspendProcess(pid, suspendStatus)) >= 0) {
         suspended = pid;
         menuOpen = 1;
@@ -143,6 +180,28 @@ static uint32_t buttonsNow(void) {
     return ksceCtrlPeekBufferPositive(0, &pad, 1) > 0 ? pad.buttons : 0;
 }
 
+// Закрашивает меню до того, как игра продолжится: иначе перед сном видно, как оно закрывается.
+static void drawBlack(void) {
+    for (unsigned x = 0; x < screen.width; x++)
+        line[x] = 0xFF000000;
+    for (int y = 0; y < (int)screen.height; y++)
+        if (copyRow(y, 0, screen.width, 1) < 0)
+            return;
+}
+
+// Приставка проснулась: игра снова видна с первого своего кадра.
+static int powerWatched;
+static int powerEvent(int resume, int event, void *args, void *data) {
+    (void)event;
+    (void)args;
+    (void)data;
+    if (resume)
+        sleepingUntil = 0;
+    // Вокруг сна частотой распоряжается только система.
+    clockQuietUntil = ksceKernelGetSystemTimeWide() + clockQuietUs;
+    return 0;
+}
+
 static void leaveMenu(int close) {
     // Нажатие в меню не должно попасть в игру.
     const SceInt64 from = ksceKernelGetSystemTimeWide();
@@ -160,17 +219,158 @@ static void leaveMenu(int close) {
         hidden = 1;
         closeChosen = 1;
     }
+    fps.last = 0; // Время в меню в средний FPS не входит, даже короткое.
     menuOpen = 0;
     resumeGame();
 }
+
+// 500 МГц - разгон: система ставит 444, дальше меняем множитель в регистрах, как Lolita500.
+// Запасной путь - системная функция, как в PSVshell.
+static void applyClock(int mhz) {
+    if (mhz <= 444) {
+        setCpuClock(mhz);
+        return;
+    }
+    setCpuClock(444);
+    ksceKernelDelayThread(10000);
+    if (clockSaved[0] != 444)
+        return;
+    if (clockRegisters) {
+        clockRegisters[0] = 15;
+        clockRegisters[1] = 0;
+    } else {
+        setCpuMultiplier(15, 16);
+    }
+    // Иначе система не узнает о разгоне и не вернет множитель при следующей установке.
+    clockSaved[0] = 500;
+    clockSaved[1] = 15;
+}
+
+static void boostGraphics(int on) {
+    int a = 0, b = 0;
+    if (!setXbar || getGraphics(&a, &b) < 0)
+        return;
+    const int bus = getBus(), xbar = getXbar();
+    if (on) {
+        if (!graphicsBase[0]) {
+            if (a <= 0 || b <= 0 || bus <= 0 || xbar <= 0)
+                return;
+            graphicsBase[0] = a;
+            graphicsBase[1] = b;
+            graphicsBase[2] = bus;
+            graphicsBase[3] = xbar;
+        }
+        if (bus != busMhz)
+            setBus(busMhz);
+        if (a != graphicsMhz || b != graphicsMhz)
+            setGraphics(graphicsMhz, graphicsMhz);
+        if (xbar != xbarMhz)
+            setXbar(xbarMhz);
+    } else if (graphicsBase[0]) {
+        // Возвращаем только то, что осталось нашим: остальное уже поменяли игра или Horizon.
+        if (a == graphicsMhz && b == graphicsMhz)
+            setGraphics(graphicsBase[0], graphicsBase[1]);
+        if (xbar == xbarMhz)
+            setXbar(graphicsBase[3]);
+        if (bus == busMhz)
+            setBus(graphicsBase[2]);
+        graphicsBase[0] = 0;
+    }
+}
+
+static void clockStop(void) {
+    if (graphicsBase[0])
+        boostGraphics(0);
+    // Чужую частоту не трогаем: ее мог поставить уже Horizon.
+    if (clockBase > 0 && cpuClock() == clockSet)
+        applyClock(clockBase);
+    clockBase = 0;
+}
+
+static void clockStep(SceInt64 now) {
+    static SceInt64 windowAt, checkAt;
+    static uint32_t windowFrames, windowHeld;
+    if (!setCpuClock)
+        return;
+    const int mode = clockMode;
+    if (now < clockQuietUntil || now < sleepingUntil) {
+        // Прежние частоты помним: после сна могла остаться наша.
+        checkAt = 0;
+        windowAt = 0;
+        return;
+    }
+    if (menuOpen) { // Игра стоит, частоту оставляем.
+        windowAt = 0;
+        return;
+    }
+    if (!mode || !game || gameExited || now - frameAt > clockAliveUs || now < closingUntil) {
+        clockStop();
+        windowAt = 0;
+        return;
+    }
+    const int top = clockSaved ? gameClockLevels - 1 : gameClockLevels - 2;
+    const int fixed = mode == gameClock500 ? gameClockMhz[top] : mode == gameClock444 ? 444 : 0;
+    const int target = mode == gameClock30 ? 30 : 60;
+    if (clockReset) {
+        clockReset = 0;
+        clockRefused = 0;
+        gameClockInit(&gameClock, target, top);
+        windowAt = 0;
+    }
+    if (clockRefused > 5)
+        return;
+    if (!fixed) {
+        // Считаем от кадра до кадра, а не от опроса до опроса: иначе один кадр теряется на границе.
+        uint32_t count;
+        SceInt64 at;
+        do {
+            count = frameCount;
+            at = freshAt;
+        } while (count != frameCount);
+        if (!windowAt) {
+            gameClockPause(&gameClock);
+            windowAt = at;
+            windowFrames = count;
+            windowHeld = heldUs;
+        } else if (at - windowAt >= gameClockWindowUs(target)) {
+            const uint32_t ms = (uint32_t)((at - windowAt) / 1000), held = heldUs;
+            const uint32_t spare = (held - windowHeld) / 10 / ms;
+            clockSpare = spare < 100 ? (int)spare : 100;
+            gameClockWindow(&gameClock, now, (int)((count - windowFrames) * 10000u / ms),
+                            clockSpare);
+            windowHeld = held;
+            windowAt = at;
+            windowFrames = count;
+        }
+    }
+    const int wanted = fixed ? fixed : gameClockMhz[gameClock.level];
+    const int graphics = fixed ? fixed > 444 : gameClock.level >= gameClockGraphics;
+    if (clockBase && wanted == clockSet && graphics == (graphicsBase[0] != 0) && now < checkAt)
+        return;
+    checkAt = now + clockCheckUs;
+    const int current = cpuClock();
+    if (!clockBase)
+        clockBase = current > 0 ? current : 333;
+    clockSet = wanted;
+    if (graphics || graphicsBase[0])
+        boostGraphics(graphics);
+    if (current == wanted)
+        return;
+    applyClock(wanted);
+    // Другой плагин разгона держит свою частоту: не спорим.
+    clockRefused = cpuClock() == wanted ? 0 : clockRefused + 1;
+}
+
+static void chooseClock(int mode);
 
 static int menuWork(SceSize size, void *data) {
     (void)size;
     (void)data;
     uint32_t last = ~0u;
-    SceInt64 pressedAt = 0, tickAt = 0;
+    SceInt64 pressedAt = 0, tickAt = 0, powerAt = 0;
     while (menuRunning) {
         ksceKernelDelayThread(listening || menuOpen || homeListening ? pollUs : idleUs);
+        clockStep(ksceKernelGetSystemTimeWide());
         if (!listening && !menuOpen && !homeListening) {
             last = ~0u;
             pressedAt = 0;
@@ -180,6 +380,13 @@ static int menuWork(SceSize size, void *data) {
         const SceInt64 time = ksceKernelGetSystemTimeWide();
         const int released = (last & ~now & SCE_CTRL_PSBUTTON) != 0;
         last = now;
+        // Перед сном возвращаем обычную частоту: засыпать на разгоне ни к чему.
+        if (pressed & SCE_CTRL_POWER) {
+            clockQuietUntil = time + clockQuietUs;
+            clockStop();
+        }
+        if (sleepingUntil && (now & SCE_CTRL_POWER) && time - powerAt > powerHoldUs)
+            sleepingUntil = 0;
         if (!menuOpen) {
             if (pressed & SCE_CTRL_PSBUTTON)
                 pressedAt = time;
@@ -188,7 +395,8 @@ static int menuWork(SceSize size, void *data) {
                 pressedAt = 0;
                 if (brief && homeListening)
                     homePressed = 1;
-                else if (brief && listening && artReady && time - frameAt < frontUs)
+                else if (brief && listening && artReady && time >= sleepingUntil &&
+                         time - frameAt < frontUs)
                     openMenu();
             }
             continue;
@@ -198,18 +406,32 @@ static int menuWork(SceSize size, void *data) {
             tickAt = time;
             ksceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
         }
-        if (pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) {
-            selected = selected == menuClose ? menuResume : menuClose;
+        if (now & SCE_CTRL_POWER) {
+            powerAt = time;
+            sleepingUntil = time + sleepLimitUs;
+            drawBlack();
+            leaveMenu(0);
+        } else if (pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) {
+            selected = (selected + (pressed & SCE_CTRL_DOWN ? 1 : menuItems - 1)) % menuItems;
+            if (drawPanel() < 0)
+                leaveMenu(0);
+        } else if (selected == menuClock &&
+                   (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS))) {
+            // Частота сменится, когда игра продолжится.
+            chooseClock((clockMode + (pressed & SCE_CTRL_LEFT ? gameClockModes - 1 : 1)) %
+                        gameClockModes);
             if (drawPanel() < 0)
                 leaveMenu(0);
         } else if (pressed & SCE_CTRL_CROSS) {
             leaveMenu(selected == menuClose);
-        } else if ((pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_PSBUTTON)) || (now & SCE_CTRL_POWER)) {
+        } else if (pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_PSBUTTON)) {
             leaveMenu(0);
         }
     }
     menuOpen = 0;
     resumeGame();
+    if (setCpuClock)
+        clockStop();
     return 0;
 }
 
@@ -222,10 +444,71 @@ static int processFunction(uint32_t newNid, uint32_t oldNid, void *target) {
     return address != 0;
 }
 
+static void findClock(void) {
+    uintptr_t address = 0;
+    if (module_get_export_func(KERNEL_PID, "ScePower", 0x1590166F, 0xABC6F88F, &address) < 0)
+        return;
+    cpuClock = (int (*)(void))address;
+    if (module_get_export_func(KERNEL_PID, "SceDisplay", 0x9FED47AC, 0x984C27E7, &address) >= 0)
+        waitScreen = (int (*)(void))address;
+    if (module_get_export_func(KERNEL_PID, "ScePower", 0x1590166F, 0x74DB5AE5, &address) >= 0)
+        setCpuClock = (int (*)(int))address;
+}
+
+// Готовит разгон. Вызывается, только когда он выбран в настройке.
+static int installBoost(SceSize size, void *data) {
+    (void)size;
+    (void)data;
+    uintptr_t address = 0;
+    // Разгон доступен, только если нашлась функция, а память ScePower выглядит как ожидалось.
+    tai_module_info_t info;
+    memset(&info, 0, sizeof info);
+    info.size = sizeof info;
+    if (module_get_export_func(KERNEL_PID, "SceLowio", 0xE692C727, 0xE9D95643, &address) >= 0)
+        setCpuMultiplier = (int (*)(int, int))address;
+    SceKernelAllocMemBlockKernelOpt place;
+    memset(&place, 0, sizeof place);
+    place.size = sizeof place;
+    place.attr = SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_HAS_PADDR;
+    place.paddr = 0xE3103000;
+    void *registers = NULL;
+    clockBlock = ksceKernelAllocMemBlock("horizon_clock", SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_IO_RW,
+                                         0x1000, &place);
+    if (clockBlock >= 0 && ksceKernelGetMemBlockBase(clockBlock, &registers) >= 0)
+        clockRegisters = registers;
+    if (clockRegisters && clockRegisters[0] > 15) // Множитель занимает 4 бита: это не те регистры.
+        clockRegisters = NULL;
+    if ((clockRegisters || setCpuMultiplier) &&
+        taiGetModuleInfoForKernel(KERNEL_PID, "ScePower", &info) >= 0 &&
+        module_get_offset(KERNEL_PID, info.modid, 1, 0x41C8, &address) >= 0 && address &&
+        (int)*(uint32_t *)address == cpuClock())
+        clockSaved = (uint32_t *)address;
+    const struct {
+        uint32_t nid;
+        void *target;
+    } calls[] = {{0x475BCC82, &getGraphics}, {0x264C24FC, &setGraphics}, {0x478FE6F5, &getBus},
+                 {0xB8D7B3FB, &setBus},      {0x0A750DEE, &getXbar},     {0xA7739DBE, &setXbar}};
+    // setXbar последний: он есть, только если нашлись все.
+    for (unsigned i = 0; i < sizeof calls / sizeof *calls; i++) {
+        if (module_get_export_func(KERNEL_PID, "ScePower", 0x1590166F, calls[i].nid, &address) < 0)
+            break;
+        *(uintptr_t *)calls[i].target = address;
+    }
+    return 0;
+}
+
 static void installMenu(void) {
     if (menuWorker >= 0 || !processFunction(0x93B8E785, 0x6AECE4CD, &suspendProcess) ||
         !processFunction(0x6894499C, 0x080CDC59, &resumeProcess))
         return;
+    // Прямая ссылка на функцию не дала бы модулю загрузиться там, где ее номер другой.
+    findClock();
+    // Без этого вызова черный экран уйдет по сроку.
+    uintptr_t onPower = 0;
+    if (!powerWatched &&
+        module_get_export_func(KERNEL_PID, "SceSysmem", 0x7290B21C, 0x04C05D10, &onPower) >= 0)
+        powerWatched = ((int (*)(const char *, SceSysEventHandler, void *))onPower)(
+                           "horizon_cover", powerEvent, NULL) >= 0;
     void *memory = NULL;
     menuBlock = ksceKernelAllocMemBlock("horizon_menu", SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_RW,
                                         menuMemory, NULL);
@@ -242,6 +525,28 @@ static void installMenu(void) {
     }
 }
 
+// Закрепляет 60 или 30 кадров. Ждет поток игры, который выводит кадр, поэтому лишнего она не рисует.
+static void holdFrame(SceInt64 now) {
+    static GameCap cap;
+    const int mode = clockMode;
+    if ((mode != gameClock30 && mode != gameClock60) || menuOpen || now < clockQuietUntil) {
+        cap.last = 0;
+        return;
+    }
+    const int period = gameCapPeriodUs(mode == gameClock30 ? 30 : 60);
+    int screen = waitScreen != NULL;
+    const int wait = gameCapWait(&cap, now, period, &screen);
+    if (wait) {
+        ksceKernelDelayThread(wait);
+        if (screen)
+            waitScreen(); // Кадр выходит сразу после обновления экрана: шаг получается ровным.
+        framesHeld++;
+    }
+    const SceInt64 shown = ksceKernelGetSystemTimeWide();
+    heldUs += (uint32_t)(shown - now);
+    gameCapShown(&cap, shown, period);
+}
+
 static int hookFrame(int head, int index, const SceDisplayFrameBuf *frame, int sync) {
     const SceUID pid = ksceKernelGetProcessId();
     const SceInt64 now = ksceKernelGetSystemTimeWide();
@@ -250,8 +555,25 @@ static int hookFrame(int head, int index, const SceDisplayFrameBuf *frame, int s
         // поверх него: это один из ее буферов. Поэтому вместо кадра выводим черный экран.
         if (now < closingUntil)
             frame = NULL;
-        if (frame)
+        if (frame) {
+            static GameBuffer buffer;
+            static int doubled; // Прошлый кадр игра показала дважды.
+            const int repeated = gameFrameRepeated(&buffer, frame->base, now);
+            const int paced = doubled;
+            doubled = gameFrameDoubled(repeated, now - freshAt);
             frameAt = now;
+            if (repeated) {
+                framesRepeated++;
+            } else {
+                freshAt = now;
+                frameCount++;
+                menuFpsFrame(&fps, now);
+            }
+            if (now < sleepingUntil)
+                frame = NULL;
+            else if (!repeated && !paced) // Такая игра сама не быстрее 30, ожидание сбило бы ее.
+                holdFrame(now);
+        }
     }
     if (hidden) {
         if (now >= until) {
@@ -309,9 +631,10 @@ static int gameClosed(SceUID pid, SceProcEventInvokeParam1 *event, int unknown) 
     (void)event;
     (void)unknown;
     if (pid > 0 && (pid == game || pid == gameGuid)) {
+        gameExited = 1;
         menuOpen = listening = 0;
         suspended = 0;
-        closingUntil = 0;
+        closingUntil = sleepingUntil = 0;
         launching = 0;
         appSince = 0;
         until = ksceKernelGetSystemTimeWide() + limitUs;
@@ -352,12 +675,23 @@ static void runInstall(SceKernelThreadEntry entry) {
     ksceKernelDeleteThread(thread);
 }
 
+static void chooseClock(int mode) {
+    static int boostTried;
+    if (!boostTried && mode != gameClockOff && mode != gameClock444) {
+        boostTried = 1;
+        runInstall(installBoost);
+    }
+    clockReset = 1;
+    clockMode = mode;
+}
+
 static void clear(void) {
     menuOpen = listening = artReady = 0;
     closeChosen = menuFailed = 0;
-    closingUntil = frameAt = 0;
+    closingUntil = sleepingUntil = frameAt = 0;
     resumeGame();
-    game = gameGuid = 0;
+    game = gameGuid = gameExited = clockMode = 0;
+    memset(&fps, 0, sizeof fps);
     // Плагин возврата замечает игру, пока она еще запускается: черный экран не прерываем.
     if (!launching)
         hidden = 0;
@@ -539,6 +873,49 @@ int horizonBootCover(int limitMs) {
     return result;
 }
 
+int horizonGameAlive(void) {
+    int state, result = -1;
+    ENTER_SYSCALL(state);
+    if (shell && ksceKernelGetProcessId() == shell && eventHandler >= 0 && game)
+        result = !gameExited;
+    EXIT_SYSCALL(state);
+    return result;
+}
+
+int horizonClockMode(int mode) {
+    int state, result = -1;
+    ENTER_SYSCALL(state);
+    if (shell && ksceKernelGetProcessId() == shell && menuWorker >= 0 && setCpuClock && game &&
+        mode >= gameClockOff && mode < gameClockModes) {
+        chooseClock(mode);
+        result = !clockSaved ? 444 : clockRegisters ? 500 : 501; // 501: регистры недоступны.
+    }
+    EXIT_SYSCALL(state);
+    return result;
+}
+
+int horizonClockInfo(int what) {
+    int state, result = -1;
+    ENTER_SYSCALL(state);
+    if (shell && ksceKernelGetProcessId() == shell)
+        result = what == horizonInfoFps      ? menuFpsAverage(&fps)
+                 : what == horizonInfoMhz    ? cpuMhz
+                 : what == horizonInfoFrames ? (int)frameCount
+                 : what == horizonInfoHeld   ? (int)framesHeld
+                 : what == horizonInfoMode   ? clockMode
+                 : what == horizonInfoRepeated ? (int)framesRepeated
+                 : what == horizonInfoSpare    ? clockSpare
+                 : what == horizonInfoGoal     ? gameClock.goal
+                 : what == horizonInfoLows    ? (int)gameClock.lows
+                 : what == horizonInfoChanges ? (int)gameClock.changes
+                 : what >= horizonInfoLevels && what < horizonInfoLevels + gameClockLevels
+                     ? (int)gameClock.windows[what - horizonInfoLevels]
+                 : what == horizonInfoScreen ? waitScreen != NULL
+                                             : -1;
+    EXIT_SYSCALL(state);
+    return result;
+}
+
 void _start() __attribute__((weak, alias("module_start")));
 int module_start(SceSize size, const void *data) {
     (void)size;
@@ -549,6 +926,9 @@ int module_start(SceSize size, const void *data) {
 int module_stop(SceSize size, const void *data) {
     (void)size;
     (void)data;
+    // Система вызывает powerEvent при каждом сне: с ним модуль выгружать нельзя.
+    if (powerWatched)
+        return SCE_KERNEL_STOP_CANCEL;
     homeListening = launching = 0;
     clear();
     if (menuWorker >= 0) {
@@ -558,6 +938,8 @@ int module_stop(SceSize size, const void *data) {
     }
     if (menuBlock >= 0)
         ksceKernelFreeMemBlock(menuBlock);
+    if (clockBlock >= 0)
+        ksceKernelFreeMemBlock(clockBlock);
     if (eventHandler >= 0)
         ksceKernelUnregisterProcEventHandler(eventHandler);
     if (frameHook >= 0)

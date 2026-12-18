@@ -32,15 +32,15 @@ if (ftp.uploading || webTransfer.receiving) {
     // Поток каталога существует только после запуска синхронизации; isDone читает флаг под мьютексом.
     bool storeSyncActive = storeCatalogSync.thread && !storeCatalogSync.isDone();
     bool boost = libScanning || metaScanning || coversFgBusy || storeSyncActive;
-    bool isIdle = (Uint32)(now - lastInput) >= clockIdleMs && !bgAnimating && !noticeVisible &&
-                  !coversBusy && !libScanning && !metaScanning && !textEntryActive && !storeIntroPhase;
-    clocks.update(isIdle, boost, installing, screenDimmed && dimProgress >= 1.f);
+    clocks.update(boost, installing, screenDimmed && dimProgress >= 1.f);
 }
 if (clocks.mode != prevMode && !screenDimmed)
     redraw = true;
 
-if (showStats && !screenDimmed && SDL_TICKS_PASSED(now, statsNext)) {
-    statsFps = (int)std::round(statsFrames * 1000. / std::max<Uint32>(1, now - statsFrom));
+// На затемненном экране строка обновляется вместе с ним, раз в секунду.
+if (settings.showClocks && !idleDisplayOff && SDL_TICKS_PASSED(now, statsNext)) {
+    clocks.refresh();
+    statsFps = statsFrames * 1000.f / std::max<Uint32>(1, now - statsFrom);
     statsFrames = 0;
     statsFrom = now;
     statsNext = now + 1000;
@@ -69,7 +69,7 @@ if (!redraw) {
         int remaining = (int)(deadline - now);
         waitMs = std::min(waitMs, std::max(1, remaining));
     };
-    if (showStats && !screenDimmed)
+    if (settings.showClocks && !idleDisplayOff)
         limitWait(statsNext);
     if (screenDimmed && dimRedrawPending)
         limitWait(lastPresent + 1000u);
@@ -80,8 +80,6 @@ if (!redraw) {
         limitWait(downloadsRestoreNotBefore);
     limitWait(nextStatusUpdate);
     limitWait(nextStorageUpdate);
-    if (!clocks.low)
-        limitWait(lastInput + clockIdleMs);
     if (!screenDimmed && (Uint32)(now - lastInput) < prewarmIdleMs)
         limitWait(lastInput + prewarmIdleMs);
     if (ftpEnabled() && ftp.running && !ftp.uploading) {
@@ -133,7 +131,6 @@ if (!redraw) {
     }
     if (testIdle)
         limitWait(idleTestStart + 1000);
-    frameContinuous = false;
     sleepUntilEvent(waitMs, clocks.low, screenDimmed);
     continue;
 }

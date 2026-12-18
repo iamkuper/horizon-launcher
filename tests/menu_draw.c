@@ -15,8 +15,8 @@ static MenuArt *make(uint32_t *size) {
         s->w = s->h = 20;
         s->advance = 12;
         s->colored = i == menuCover;
-        if (i == menuPanelResume || i == menuPanelClose) {
-            s->x = menuPanelX, s->y = menuPanelY, s->w = menuPanelW, s->h = menuPanelH;
+        if (i >= menuItemPill) { // Пункты лежат внутри своей области.
+            s->x = menuPanelX + 10 + i, s->y = menuPanelY + 10 + i % 40;
         }
         s->offset = at;
         const uint32_t bytes = s->w * s->h * (s->colored ? 4 : 1);
@@ -30,6 +30,17 @@ static MenuArt *make(uint32_t *size) {
 }
 
 int main(void) {
+    // 30 кадров в секунду, затем час в меню и 60 кадров: перерыв на среднее не влияет.
+    MenuFps fps = {0};
+    int64_t now = 5000000;
+    assert(!menuFpsAverage(&fps));
+    for (int i = 0; i < 150; i++)
+        menuFpsFrame(&fps, now += 33333);
+    assert(menuFpsAverage(&fps) == 3000);
+    now += 3600000000ll;
+    for (int i = 0; i < 1200; i++)
+        menuFpsFrame(&fps, now += 16667);
+    assert(menuFpsAverage(&fps) == 6000);
     uint32_t size;
     MenuArt *art = make(&size);
     assert(menuArtValid(art, size));
@@ -45,10 +56,11 @@ int main(void) {
             const int w = sizes[round % 6][0], h = sizes[round % 6][1];
             const MenuStatus status = {rand() % 40 - 5, rand() % 90 - 9, rand() % 130 - 9,
                                        rand() % 8 - 2,  rand() % 2,      rand() % 90000 - 50,
-                                       rand() % 20 - 3, rand() % 130 - 9, rand() % 9000 - 9};
+                                       rand() % 20 - 3, rand() % 130 - 9, rand() % 9000 - 9,
+                                       rand() % 1200 - 9, rand() % 1200 - 9};
             MenuPlaces places, panel;
             menuLayout(&places, copy, &status);
-            menuPanel(&panel, copy, round % 2);
+            menuPanel(&panel, copy, round % menuItems, rand() % 9 - 2);
             const MenuArea area = menuPanelArea(w, h);
             assert(area.x >= 0 && area.y >= 0 && area.x + area.w <= w && area.y + area.h <= h);
             assert(area.w * area.h <= (menuPanelW + 2) * (menuPanelH + 2));

@@ -12,8 +12,8 @@ bool shot = false, listOnly = false, classifyOnly = false, listDetails = false,
      testHistory = false, testRate = false, transferPreview = false, testSettings = false,
      testLanguage = false;
 std::string menuBackdrop, menuGame;
-int menuItem = 0, previewSettingsPage = 0, previewPluginDialog = 0;
-bool menuDownload = false;
+int menuItem = 0, menuClockMode = gameClock60, previewSettingsPage = 0, previewPluginDialog = 0;
+bool menuDownload = false, previewPlane = false;
 std::string shotPath, library, categoriesOverride, historyOverride, settingsOverride;
 int maxFrames = 0;
 // Аргументы командной строки используются для локального тестирования, снимков и проверки библиотеки. На Vita обычный запуск не требует аргументов.
@@ -76,6 +76,8 @@ for (int i = 1; i < argc; i++) {
         menuItem = std::atoi(argv[++i]);
     } else if (a == "--menu-download")
         menuDownload = true;
+    else if (a == "--airplane-preview")
+        previewPlane = true;
     else if (a == "--transfer-preview")
         transferPreview = true;
     else if (a == "--plugin-dialog" && i + 1 < argc)
@@ -896,7 +898,8 @@ bool powerSuspended = false;
 Uint32 powerSuspendedAt = 0;
 #endif
 Uint32 statsFrom = SDL_GetTicks(), statsNext = 0, lastWork = 0;
-int statsFrames = 0, statsFps = 0;
+int statsFrames = 0;
+float statsFps = 0;
 Uint32 lastInput = SDL_GetTicks() - (testDim ? 10001u : 0u), lastPresent = 0;
 StorageInfo storageInfo;
 bool storageInitialized = false;

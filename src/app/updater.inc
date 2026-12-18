@@ -30,7 +30,7 @@ struct UpdaterWork {
 #ifdef __vita__
         static const char *names[] = {"checking", "downloading", "verifying", "installing",
                                       "asking", "plugins", "restarting", "finished", "latest", "skipped", "failed"};
-        if (FILE *f = std::fopen("ux0:data/Horizon/updater.log", "a")) {
+        if (FILE *f = loggingEnabled() ? std::fopen("ux0:data/Horizon/updater.log", "a") : nullptr) {
             std::fprintf(f, "%lld %s %s %s\n", (long long)time(nullptr), names[(int)next],
                          version.c_str(), reason);
             std::fclose(f);

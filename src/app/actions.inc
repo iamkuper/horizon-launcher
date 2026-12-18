@@ -50,7 +50,9 @@ auto handOverDownloads = [&]() {
         settings.autoDownloadUpdates == autoOnCharge);
 };
 #ifdef __vita__
-// Освобождает частоты и сеть и просит систему открыть приложение.
+// Освобождает частоты и сеть, просит систему открыть приложение и завершает Horizon. Так плагин
+// возврата видит его закрытие, а оболочка не спрашивает, закрыть ли приостановленный Horizon.
+// Возвращается, только если система отказала.
 auto requestAppLaunch = [&](const std::string &id) {
     clocks.restore();
     systemTimers.returnDim();
@@ -63,15 +65,24 @@ auto requestAppLaunch = [&](const std::string &id) {
     ftp.stop();
     webTransfer.stop();
     localName.stop();
-    traceAppTransition("launch.ftp.stop.done");
+    // Сервер останавливается в фоне. С живым сетевым потоком процесс закрывается медленно, и система
+    // успевает спросить, закрыть ли Horizon. Поэтому дожидаемся до запроса.
+    for (int i = 0; i < 200 && !ftp.stopFinished(); ++i)
+        sceKernelDelayThread(10 * 1000);
+    traceAppTransition("launch.ftp.stop.done", ftp.stopFinished() ? "" : "still running");
     std::string uri = "psgm:play?titleid=" + id;
     traceAppTransition("launch.request", uri.c_str());
+    clocks.hurry();
     int result = sceAppMgrLaunchAppByUri(0x20000, uri.c_str());
+    // Запрос принят: закрываемся сразу, ничего не записывая. Каждая запись на карту отнимает время
+    // у закрытия.
+    if (result >= 0)
+        sceKernelExitProcess(0);
+    clocks.restore();
     char launchResult[48];
     std::snprintf(launchResult, sizeof launchResult, "result=%08X", (unsigned)result);
     traceAppTransition("launch.result", launchResult);
-    if (result < 0)
-        systemTimers.takeDim();
+    systemTimers.takeDim();
     return result;
 };
 #endif
@@ -176,6 +187,11 @@ auto launchApp = [&](int index) {
     sceIoMkdir("ux0:data/Horizon", 0777);
     if (FILE *f = std::fopen(returnMark, "w")) {
         std::fputs(a.id.c_str(), f);
+        // Частоту держит тот же плагин. Adrenaline управляет ею сам.
+        const bool clocked = a.id != "PSPEMUCFW" && a.id.compare(0, 4, "NPXS") != 0;
+        // Программам сеть может быть нужна, поэтому ее отключаем только в играх.
+        std::fprintf(f, " %d %d", clocked ? settings.gameClock : (int)gameClockOff,
+                     countsAsGame ? settings.gameRadio : (int)gameRadioOn);
         std::fclose(f);
     }
     // Картинки меню поверх игры. У Adrenaline по кнопке PS свое меню.
@@ -197,35 +213,26 @@ auto launchApp = [&](int index) {
         std::snprintf(detail, sizeof detail, "%d", horizonLaunchCover(10000));
         traceAppTransition("launch.cover", detail);
     }
-    int result = requestAppLaunch(a.id);
-    if (result < 0) {
-        if (launchPlugin)
-            horizonLaunchCover(0);
-        std::remove(returnMark);
-        UpdateService::takeBack();
-        updates.resumeAfterLaunchFailure();
-        std::remove(resumePath);
-        if (countsAsGame)
-            std::remove(playSessionPath);
-        if (coverAsync)
-            coverLoader.resume();
-        if (recorded) {
-            if (saveHistory(historyPath, previous))
-                launchHistory = std::move(previous);
-            else
-                announce("Could not restore launch history");
-        }
-        char msg[80];
-        snprintf(msg, sizeof msg, "LAUNCH ERROR %08X", (unsigned)result);
-        announce(msg);
-        return;
+    const int result = requestAppLaunch(a.id);
+    if (launchPlugin)
+        horizonLaunchCover(0);
+    std::remove(returnMark);
+    UpdateService::takeBack();
+    updates.resumeAfterLaunchFailure();
+    std::remove(resumePath);
+    if (countsAsGame)
+        std::remove(playSessionPath);
+    if (coverAsync)
+        coverLoader.resume();
+    if (recorded) {
+        if (saveHistory(historyPath, previous))
+            launchHistory = std::move(previous);
+        else
+            announce("Could not restore launch history");
     }
-    // Запускаем приложение по URI и завершаем Horizon.
-    // Так плагины возврата taiHEN видят завершение Horizon
-    // и связывают следующую игру с этим лаунчером.
-    // Это исключает запрос SceShell на закрытие приостановленного Horizon.
-    traceAppTransition("launcher.exit");
-    sceKernelExitProcess(0);
+    char msg[80];
+    snprintf(msg, sizeof msg, "LAUNCH ERROR %08X", (unsigned)result);
+    announce(msg);
     return;
 #else
     announce("PREVIEW: " + a.title);
@@ -915,7 +922,7 @@ bool firstRender = true, noticeWasVisible = false, firstDeviceStatusLogged = fal
      firstUiPresentLogged = false;
 int64_t displayedMinute = -1;
 int displayedChargePhase = -1;
-bool dimRedrawPending = false, lastPresentedDimmed = false, frameContinuous = false;
+bool dimRedrawPending = false, lastPresentedDimmed = false;
 int64_t presentStartUs = 0; // Начало прошлого вывода кадра, микросекунды.
 bool wasDimmed = false, wakeInjected = false, ftpRestartPending = false, wakeFramePending = false,
      idleDisplayOff = false;
@@ -1010,10 +1017,7 @@ auto launchUpdater = [&]() {
     }
     if (coverAsync)
         coverLoader.pauseAndWait();
-    if (requestAppLaunch(updaterTitleId) >= 0) {
-        traceAppTransition("launcher.exit", "updater");
-        sceKernelExitProcess(0);
-    }
+    requestAppLaunch(updaterTitleId);
     updates.resumeAfterLaunchFailure();
     if (coverAsync)
         coverLoader.resume();
@@ -1080,6 +1084,23 @@ auto applyStartAtBoot = [&]() {
 #endif
 };
 applyStartAtBoot();
+#ifdef __vita__
+// Частоту могли сменить в меню поверх игры, тогда плагин возврата оставил новое значение.
+{
+    const char *changed = "ux0:data/Horizon/game_clock";
+    int value = -1;
+    if (FILE *f = std::fopen(changed, "r")) {
+        if (std::fscanf(f, "%d", &value) != 1)
+            value = -1;
+        std::fclose(f);
+    }
+    if (value >= 0 && value < gameClockModes && value != settings.gameClock) {
+        settings.gameClock = value;
+        saveSettings(settingsPath, settings);
+    }
+    sceIoRemove(changed);
+}
+#endif
 // Можно ли сейчас закрыть Horizon. Останавливает загрузки, они продолжатся при следующем запуске.
 auto prepareExit = [&]() {
     ftp.sample();
@@ -1224,12 +1245,27 @@ auto changeSetting = [&](int direction) {
             startupLog.mark("ftp.setting.change.done");
         }
         lastInput = SDL_GetTicks();
-    } else if ((row >= 15 && row <= 18) || row == 25 || row == 22 || row == 23) {
+    } else if ((row >= 15 && row <= 18) || row == 25 || row == 22 || row == 23 || row == 31 ||
+               row == 32 || row == 33) {
+#ifdef __vita__
+        if (((row == 32 && !settings.gameClock) || (row == 33 && settings.gameRadio == gameRadioOn)) &&
+            !homePlugin &&
+            pluginCheck.state.load() != PluginSetup::current) {
+            announce(tr("Install the Horizon plugins first"));
+            return;
+        }
+#endif
         Settings updated = settings;
         if (row == 15)
             updated.hideSystemApps = (updated.hideSystemApps + direction + 2) % 2;
         else if (row == 25)
             updated.showHiddenApps = (updated.showHiddenApps + direction + 2) % 2;
+        else if (row == 31)
+            updated.showClocks = !updated.showClocks;
+        else if (row == 32)
+            updated.gameClock = (updated.gameClock + direction + gameClockModes) % gameClockModes;
+        else if (row == 33)
+            updated.gameRadio = (updated.gameRadio + direction + gameRadioModes) % gameRadioModes;
         else if (row == 16)
             updated.ftpIdleTimeout = (updated.ftpIdleTimeout + direction + 6) % 6;
         else if (row == 17)

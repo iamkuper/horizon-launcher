@@ -10,7 +10,7 @@ A custom launcher for PlayStation Vita with a unified library, a homebrew store,
 - Check for supported application updates and manage automatic downloads and installations.
 - Install local VPK packages from `ux0:vpk/` and `ux0:data/psvitaalive/downloads/`.
 - Transfer files through the built-in FTP server or a web browser.
-- Optional plugins: an in-game menu on the PS button, return to Horizon after a game, downloads while playing, and start with the console.
+- Optional plugins: an in-game menu on the PS button, return to Horizon after a game, downloads while playing, start with the console, adaptive clock speeds, and airplane mode in games.
 - Configure language, display, power, network, and library settings.
 
 ## Screenshots
@@ -31,13 +31,33 @@ Horizon works without plugins. On first start it offers to install its own, and 
 
 | Plugin | Section in `config.txt` | Purpose |
 | --- | --- | --- |
-| `horizon-cover.skprx` | `*KERNEL` | Draws the in-game menu and hides LiveArea during transitions |
-| `horizon-return.suprx` | `*main` | Returns to Horizon after a game and starts Horizon with the console |
+| `horizon-cover.skprx` | `*KERNEL` | Draws the in-game menu, hides LiveArea during transitions, and controls clock speeds in games |
+| `horizon-return.suprx` | `*main` | Returns to Horizon after a game, starts Horizon with the console, and turns Wi-Fi off in games |
 | `horizon-download.suprx` | `*main` | Continues Horizon downloads while a game is running |
 
 The files are copied to `ur0:tai/`, and the active taiHEN config (`ux0:tai/config.txt`, or `ur0:tai/config.txt` if the first one does not exist) is updated. The previous version is kept next to it as `config.before-horizon.txt`. Other plugins are left as they are, except return-to-launcher, which does the same job: its lines are commented out, and restored when you remove the Horizon plugins.
 
 Start with the console is off by default. Turn it on in Settings > System.
+
+### Clock speeds in games
+
+Settings > Power & Brightness > Adaptive clock in games. You can also change it in the in-game menu.
+
+| Value | What it does |
+| --- | --- |
+| Off | The game keeps its own clock speeds |
+| Target 60 FPS (default) | Limits the game to 60 FPS and picks the lowest clock that holds it, from 111 to 500 MHz |
+| Target 30 FPS | The same for 30 FPS |
+| Always 500 MHz | Overclock. The GPU and bus are raised too |
+| Always 444 MHz | The highest standard clock |
+
+500 MHz is above the standard limit of the console. It uses more battery and produces more heat. Turn off other overclocking plugins such as Lolita500 or PSVshell profiles, otherwise they will compete for the clock.
+
+### Wi-Fi in games
+
+Settings > Network > Wi-Fi in games. The default is Airplane mode: Wi-Fi and Bluetooth are off while a game started from Horizon is running, and come back after it. Choose **Wi-Fi on** for online games.
+
+Bluetooth stays on if a headset or controller is connected, and always on PS TV. The network also stays on while Horizon has unfinished downloads. Applications such as VitaShell are not affected. If airplane mode is left on after a failure, turn it off in the system settings.
 
 ### If the console does not start
 
@@ -50,6 +70,8 @@ If that does not help, hold **L** while turning the console on. This disables al
 If a start with the console does not finish, Horizon Return skips the next one and Horizon turns the setting off.
 
 To keep a plugin off without removing it, create an empty file `ux0:data/Horizon/return.off` or `ux0:data/Horizon/download.off`.
+
+Logs are off by default. To collect them for a bug report, create an empty file `ux0:data/Horizon/log.enable` and restart the console. Logs appear in `ux0:data/Horizon/` and `ux0:data/vitalaun/`.
 
 Remove the plugins in Settings before deleting Horizon, because deleting the application does not remove them.
 

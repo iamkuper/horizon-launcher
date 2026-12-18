@@ -1,7 +1,5 @@
 #pragma once
 
-#include "frameClock.h"
-
 #ifdef __vita__
 // Callback только передает флаги главному потоку. SDL и сетевые ресурсы
 // нельзя изменять непосредственно из контекста системного уведомления.
@@ -112,7 +110,7 @@ struct SystemPowerTimers {
 // Управление питанием и частотой обработки событий.
 
 static constexpr Uint32 frameMinMs = 33, pollMs = 33, pollIdleMs = 100, pollDimmedMs = 33,
-                        clockIdleMs = 3000, ftpIdleMs = 15000, prewarmIdleMs = 2500, sleepPrepareMs = 3000;
+                        ftpIdleMs = 15000, prewarmIdleMs = 2500, sleepPrepareMs = 3000;
 // Ожидает события небольшими интервалами, чтобы реагировать на ввод без постоянной отрисовки.
 static void sleepUntilEvent(int waitMs, bool idle = false, bool dimmed = false) {
     Uint32 step = dimmed ? pollDimmedMs : (idle ? pollIdleMs : pollMs);
@@ -128,10 +126,9 @@ static void sleepUntilEvent(int waitMs, bool idle = false, bool dimmed = false) 
     }
 }
 
-static constexpr bool showStats = false;
 // Управляет частотами Vita в активном режиме, при простое и повышенной нагрузке.
 struct PowerClocks {
-    enum Mode { modeUnknown = -1, modeIdle = 0, modeActive = 1, modeBoost = 2, modeInstall = 3, modeDimmed = 4 };
+    enum Mode { modeUnknown, modeActive, modeBoost, modeInstall, modeDimmed };
     Mode mode = modeUnknown;
     bool low = false;
     int armNow = 0, busNow = 0, gpuNow = 0, xbarNow = 0;
@@ -165,36 +162,39 @@ struct PowerClocks {
 #endif
     }
 
-    FrameClock frames;
-    int appliedLevel = -1;
-
-    void applyLevel(int level) {
-        const FrameClock::Level &l = FrameClock::at(level);
-        apply(l.arm, l.bus, l.gpu, l.xbar);
-        appliedLevel = level;
+    // Для отладочной строки: частоты могла изменить система или другой плагин.
+    void refresh() {
+#ifdef __vita__
+        armNow = scePowerGetArmClockFrequency();
+        busNow = scePowerGetBusClockFrequency();
+        gpuNow = scePowerGetGpuClockFrequency();
+        xbarNow = scePowerGetGpuXbarClockFrequency();
+#endif
     }
 
-    // Установка идет на максимальных частотах даже с погашенным экраном. Пока пользователь что-то делает,
-    // частоту подбирает FrameClock. Без нажатий, в том числе во время загрузки, хватает нижнего уровня,
-    // а с погашенным экраном минимальных частот приставки.
-    void update(bool idle, bool boost, bool installing, bool dimmed) {
-        const Mode target = installing ? modeInstall
-                            : boost    ? modeBoost
-                            : dimmed   ? modeDimmed
-                            : idle     ? modeIdle
-                                       : modeActive;
-        if (target == mode && (target != modeActive || appliedLevel == frames.level))
+    // Интерфейсу хватает 83 МГц. Выше поднимаемся только под нагрузкой: подготовка видимых обложек,
+    // чтение библиотеки, обновление каталога и установка, она идет на максимуме даже с погашенным
+    // экраном. С погашенным экраном без нагрузки минимальные частоты приставки.
+    void update(bool boost, bool installing, bool dimmed) {
+        const Mode target = installing ? modeInstall : boost ? modeBoost : dimmed ? modeDimmed : modeActive;
+        if (target == mode)
             return;
-        if (target == modeDimmed)
-            apply(41, 55, 41, 83);
+        if (target == modeInstall)
+            apply(444, 222, 222, 166);
+        else if (target == modeBoost)
+            apply(333, 222, 166, 166);
+        else if (target == modeActive)
+            apply(83, 55, 55, 83);
         else
-            applyLevel(target == modeInstall ? FrameClock::count - 1
-                       : target == modeBoost ? std::max(FrameClock::count - 2, frames.level)
-                       : target == modeIdle  ? 0
-                                             : frames.level);
-        if (target != mode)
-            frames.pause();
+            apply(41, 55, 41, 83);
         mode = target;
+    }
+
+    // Перед закрытием: частоты не ниже обычных, чтобы процесс завершился быстро.
+    void hurry() {
+#ifdef __vita__
+        apply(std::max(arm, 333), std::max(bus, 222), gpu, xbar);
+#endif
     }
 
     void restore() {

@@ -192,7 +192,8 @@ auto handleSettingsEvent = [&](const SDL_Event &e, bool &redraw) {
                 settingsChoice = item;
                 int row = selectedSetting();
                 if (row == 12 || row == 13 || row == 28 || row == 14 || row == 19 || row == 20 || row == 21 ||
-                    row == 22 || row == 23 || row == 25 || row == 26 || row == 27 || row == 29 || row == 30)
+                    row == 22 || row == 23 || row == 25 || row == 26 || row == 27 || row == 29 || row == 30 || row == 31 || row == 32 ||
+                    row == 33)
                     changeSetting(1);
             }
         }
@@ -810,7 +811,11 @@ auto handleInputEvent = [&](const SDL_Event &e, bool &redraw) {
         if (e.type == SDL_KEYDOWN) {
             const SDL_Keycode key = e.key.keysym.sym;
             if (key == SDLK_UP || key == SDLK_DOWN)
-                menuItem = !menuItem;
+                menuItem = (menuItem + (key == SDLK_DOWN ? 1 : menuItems - 1)) % menuItems;
+            else if (menuItem == menuClock &&
+                     (key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_RETURN))
+                menuClockMode = (menuClockMode + (key == SDLK_LEFT ? gameClockModes - 1 : 1)) %
+                                gameClockModes;
             else if (key == SDLK_RETURN || key == SDLK_ESCAPE)
                 quit = true;
             lastInput = SDL_GetTicks();

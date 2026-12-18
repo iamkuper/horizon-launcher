@@ -108,6 +108,7 @@ extern "C" {
 #include "modules/appList.h"
 #include "modules/library.h"
 #include "modules/textRendering.h"
+#include "modules/planeIcon.h"
 #include "modules/deviceStatus.h"
 #include "modules/localName.h"
 #include "modules/qrCode.h"

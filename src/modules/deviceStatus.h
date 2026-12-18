@@ -478,6 +478,20 @@ static SDL_Texture *createTagIcon(bool trophy) {
     return texture;
 }
 
+static SDL_Texture *planeTexture() {
+    const int size = PlaneIcon::size;
+    SDL_Texture *texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                             SDL_TEXTUREACCESS_STATIC, size, size);
+    if (!texture)
+        return nullptr;
+    std::vector<uint32_t> pixels;
+    for (const uint8_t alpha : PlaneIcon::alpha())
+        pixels.push_back((uint32_t)alpha << 24 | 0xFFFFFFu);
+    SDL_UpdateTexture(texture, nullptr, pixels.data(), size * 4);
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+    return texture;
+}
+
 // Рисует сетевой статус, часы и батарею с учетом текущего состояния.
 static void drawStatus(const DeviceStatus &status, bool animateCharging) {
     const SDL_Color white = {242, 246, 250, 230}, dim = {220, 230, 238, 110};
@@ -499,12 +513,11 @@ static void drawStatus(const DeviceStatus &status, bool animateCharging) {
     int bars = wifiBars(status.wifiPercent);
 
     if (status.airplaneMode) {
-        SDL_SetRenderDrawColor(renderer, white.r, white.g, white.b, white.a);
-        SDL_RenderDrawLine(renderer, nx + 8, ny, nx + 8, ny + 16);
-        SDL_RenderDrawLine(renderer, nx + 8, ny + 5, nx + 1, ny + 9);
-        SDL_RenderDrawLine(renderer, nx + 8, ny + 5, nx + 15, ny + 9);
-        SDL_RenderDrawLine(renderer, nx + 8, ny + 12, nx + 4, ny + 15);
-        SDL_RenderDrawLine(renderer, nx + 8, ny + 12, nx + 12, ny + 15);
+        static SDL_Texture *plane = planeTexture();
+        const SDL_Rect place{nx - 1, ny - 4, PlaneIcon::size, PlaneIcon::size};
+        SDL_SetTextureColorMod(plane, white.r, white.g, white.b);
+        SDL_SetTextureAlphaMod(plane, white.a);
+        SDL_RenderCopy(renderer, plane, nullptr, &place);
     } else if (status.network == 1 && bars >= 0) {
         for (int i = 0; i < 4; i++)
             roundRect(nx + i * 5, ny + 16 - (i + 1) * 4, 3, (i + 1) * 4, 1,

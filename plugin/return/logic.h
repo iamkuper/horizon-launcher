@@ -5,7 +5,8 @@
 // Сразу после закрытия игры система принимает запрос, но может показать только страницу Horizon
 // без запуска. Паузу в 1,5 секунды закрывает черный экран.
 enum { returnDelay = 1500, returnGameWait = 30000, returnRetry = 200, returnTries = 25, returnOpenWait = 30000,
-       returnAgain = 1500, returnAsks = 4 };
+       returnAgain = 1500, returnAsks = 4,
+       returnWakeWait = 5000 }; // После сна список приложений может быть неполным: не спешим.
 
 typedef enum { returnIdle, returnWaitGame, returnPlaying, returnClosed, returnOpening, returnOpened } ReturnState;
 typedef enum { returnNothing, returnReadMark, returnOpen } ReturnAction;
@@ -14,13 +15,15 @@ typedef struct {
     int horizon, game, other; // Что сейчас запущено.
     int cancel;               // Зажата кнопка отмены.
     int ready; // Оболочка догрузилась: работает NPXS10079.
+    int woke;  // С прошлого шага приставка спала.
 } ReturnInput;
 
 typedef struct {
     ReturnState state;
     int horizonSeen, tries;
     int asks; // Сколько принятых запросов осталось без результата.
-    unsigned since;
+    int waking; // Недавно проснулись, отсчет от wokeAt.
+    unsigned since, wokeAt;
 } ReturnLogic;
 
 static void returnReset(ReturnLogic *r, int horizonSeen) {
@@ -45,6 +48,12 @@ static void returnAccepted(ReturnLogic *r, unsigned now) {
 }
 
 static ReturnAction returnStep(ReturnLogic *r, const ReturnInput *in, unsigned now) {
+    if (in->woke) {
+        r->waking = 1;
+        r->wokeAt = now;
+    } else if (r->waking && now - r->wokeAt >= returnWakeWait) {
+        r->waking = 0;
+    }
     if (r->state == returnIdle) {
         if (in->horizon) {
             r->horizonSeen = 1;
@@ -78,6 +87,8 @@ static ReturnAction returnStep(ReturnLogic *r, const ReturnInput *in, unsigned n
             returnReset(r, 0);
             break;
         }
+        if (r->waking)
+            break;
         if (r->state == returnClosed && (int)(now - r->since) >= returnDelay) {
             r->state = returnOpening;
             r->tries = 0;
@@ -93,7 +104,7 @@ static ReturnAction returnStep(ReturnLogic *r, const ReturnInput *in, unsigned n
     case returnOpened:
         if (in->other || in->cancel || now - r->since >= returnOpenWait) {
             returnReset(r, 0);
-        } else if (r->asks < returnAsks && now - r->since >= returnAgain) {
+        } else if (!r->waking && r->asks < returnAsks && now - r->since >= returnAgain) {
             r->state = returnOpening;
             r->tries = 1;
             r->since = now;
