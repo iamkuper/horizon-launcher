@@ -40,6 +40,8 @@ enum {
     sleepLimitUs = 5000000,  // Столько ждем сна после кнопки питания, потом возвращаем картинку.
     clockQuietUs = 3000000,
     clockCheckUs = 500000,
+    coreFreshUs = 2500000,
+    clockMenuMhz = 111,      // Процессор, пока открыто меню поверх игры.
     clockAliveUs = 1000000,  // Без новых кадров столько частоту еще держим.
     powerHoldUs = 1500000,   // Дольше: это меню выключения, а не сон.
     homeAliveUs = 3000000,   // Horizon молчит дольше: он занят или завис, PS отдаем системе.
@@ -66,11 +68,14 @@ static MenuStatus status;
 static MenuFps fps;
 static int (*cpuClock)(void);
 static int cpuMhz;
+static volatile int mhzNow; // Частота при последнем опросе: на каждом кадре систему не спрашиваем.
 // Частота процессора в игре. clockBase - какой она была до нас, 0: сейчас не управляем.
 static int (*setCpuClock)(int mhz);
 static int (*waitScreen)(void); // Ждет обновления экрана.
 static volatile SceInt64 freshAt; // Последний новый кадр. frameAt считает и повторы.
 static volatile uint32_t framesRepeated;
+static volatile int corePeak, coreBusy;      // Нагрузка ядер игр, время ниже: старым данным не верим.
+static volatile SceInt64 coreBusyAt;
 static volatile int clockSpare; // Запас в последнем окне измерения.
 static volatile uint32_t framesHeld, heldUs; // Сколько кадров и времени придержано.
 static int (*setCpuMultiplier)(int multiplier, int divider);
@@ -87,6 +92,7 @@ static int (*getBus)(void), (*setBus)(int mhz), (*getXbar)(void), (*setXbar)(int
 static int graphicsBase[4];
 static SceUID clockBlock = -1;
 static int clockBase, clockSet, clockRefused;
+static int clockBeforeMenu, graphicsBeforeMenu; // Частоты игры, пока открыто меню.
 static MenuPlaces places;
 static SceDisplayFrameBuf screen;
 static int selected;
@@ -158,7 +164,9 @@ static int drawMenu(void) {
 static void openMenu(void) {
     const SceUID pid = gameGuid ? gameGuid : game;
     int result = -1;
-    cpuMhz = cpuClock ? cpuClock() : 0; // До остановки игры: при ней частота настоящая.
+    cpuMhz = menuMhzAverage(&fps);
+    if (!cpuMhz && cpuClock)
+        cpuMhz = cpuClock(); // Первая секунда игры.
     if (pid > 0 && (result = suspendProcess(pid, suspendStatus)) >= 0) {
         suspended = pid;
         menuOpen = 1;
@@ -202,6 +210,8 @@ static int powerEvent(int resume, int event, void *args, void *data) {
     return 0;
 }
 
+static void clockLeaveMenu(void);
+
 static void leaveMenu(int close) {
     // Нажатие в меню не должно попасть в игру.
     const SceInt64 from = ksceKernelGetSystemTimeWide();
@@ -220,6 +230,7 @@ static void leaveMenu(int close) {
         closeChosen = 1;
     }
     fps.last = 0; // Время в меню в средний FPS не входит, даже короткое.
+    clockLeaveMenu();
     menuOpen = 0;
     resumeGame();
 }
@@ -284,7 +295,40 @@ static void clockStop(void) {
     // Чужую частоту не трогаем: ее мог поставить уже Horizon.
     if (clockBase > 0 && cpuClock() == clockSet)
         applyClock(clockBase);
-    clockBase = 0;
+    clockBase = clockBeforeMenu = 0;
+}
+
+// Под меню игра стоит, и ее частота не нужна. Меню рисуется редко и небольшой областью.
+static void clockEnterMenu(void) {
+    // Частоту держит не Horizon или она и так низкая: не вмешиваемся.
+    if (clockBeforeMenu || clockBase <= 0 || clockSet <= clockMenuMhz || cpuClock() != clockSet)
+        return;
+    clockBeforeMenu = clockSet;
+    graphicsBeforeMenu = graphicsBase[0] != 0;
+    if (graphicsBeforeMenu)
+        boostGraphics(0);
+    applyClock(clockMenuMhz);
+    clockSet = clockMenuMhz;
+}
+
+// Возвращает частоты до продолжения игры, чтобы первые кадры не вышли медленными.
+static void clockLeaveMenu(void) {
+    if (!clockBeforeMenu)
+        return;
+    if (!clockMode) { // В меню выбрали "Отключено".
+        clockStop();
+        return;
+    }
+    const int before = clockBeforeMenu;
+    clockBeforeMenu = 0;
+    if (cpuClock() != clockSet) // Частоту уже поменял кто-то другой.
+        return;
+    applyClock(before);
+    clockSet = before;
+    if (graphicsBeforeMenu)
+        boostGraphics(1);
+    // Кадров не было, только пока игра стояла. Иначе частота на миг сбросится до исходной.
+    frameAt = ksceKernelGetSystemTimeWide();
 }
 
 static void clockStep(SceInt64 now) {
@@ -299,8 +343,9 @@ static void clockStep(SceInt64 now) {
         windowAt = 0;
         return;
     }
-    if (menuOpen) { // Игра стоит, частоту оставляем.
+    if (menuOpen) { // Подбор продолжится с того же места.
         windowAt = 0;
+        clockEnterMenu();
         return;
     }
     if (!mode || !game || gameExited || now - frameAt > clockAliveUs || now < closingUntil) {
@@ -336,6 +381,9 @@ static void clockStep(SceInt64 now) {
             const uint32_t ms = (uint32_t)((at - windowAt) / 1000), held = heldUs;
             const uint32_t spare = (held - windowHeld) / 10 / ms;
             clockSpare = spare < 100 ? (int)spare : 100;
+            const int known = coreBusyAt && now - coreBusyAt < coreFreshUs;
+            gameClock.busy = known ? coreBusy : -1;
+            gameClock.peak = known ? corePeak : -1;
             gameClockWindow(&gameClock, now, (int)((count - windowFrames) * 10000u / ms),
                             clockSpare);
             windowHeld = held;
@@ -344,7 +392,7 @@ static void clockStep(SceInt64 now) {
         }
     }
     const int wanted = fixed ? fixed : gameClockMhz[gameClock.level];
-    const int graphics = fixed ? fixed > 444 : gameClock.level >= gameClockGraphics;
+    const int graphics = fixed ? fixed > 444 : gameClock.gpu;
     if (clockBase && wanted == clockSet && graphics == (graphicsBase[0] != 0) && now < checkAt)
         return;
     checkAt = now + clockCheckUs;
@@ -371,6 +419,8 @@ static int menuWork(SceSize size, void *data) {
     while (menuRunning) {
         ksceKernelDelayThread(listening || menuOpen || homeListening ? pollUs : idleUs);
         clockStep(ksceKernelGetSystemTimeWide());
+        if (cpuClock && !menuOpen)
+            mhzNow = cpuClock();
         if (!listening && !menuOpen && !homeListening) {
             last = ~0u;
             pressedAt = 0;
@@ -528,12 +578,17 @@ static void installMenu(void) {
 // Закрепляет 60 или 30 кадров. Ждет поток игры, который выводит кадр, поэтому лишнего она не рисует.
 static void holdFrame(SceInt64 now) {
     static GameCap cap;
+    static GamePace pace;
     const int mode = clockMode;
     if ((mode != gameClock30 && mode != gameClock60) || menuOpen || now < clockQuietUntil) {
-        cap.last = 0;
+        cap.last = pace.last = 0;
         return;
     }
     const int period = gameCapPeriodUs(mode == gameClock30 ? 30 : 60);
+    if (!gamePaceFast(&pace, now, period)) {
+        gameCapShown(&cap, now, period);
+        return;
+    }
     int screen = waitScreen != NULL;
     const int wait = gameCapWait(&cap, now, period, &screen);
     if (wait) {
@@ -543,6 +598,7 @@ static void holdFrame(SceInt64 now) {
         framesHeld++;
     }
     const SceInt64 shown = ksceKernelGetSystemTimeWide();
+    pace.held = (int)(shown - now);
     heldUs += (uint32_t)(shown - now);
     gameCapShown(&cap, shown, period);
 }
@@ -557,21 +613,18 @@ static int hookFrame(int head, int index, const SceDisplayFrameBuf *frame, int s
             frame = NULL;
         if (frame) {
             static GameBuffer buffer;
-            static int doubled; // Прошлый кадр игра показала дважды.
             const int repeated = gameFrameRepeated(&buffer, frame->base, now);
-            const int paced = doubled;
-            doubled = gameFrameDoubled(repeated, now - freshAt);
             frameAt = now;
             if (repeated) {
                 framesRepeated++;
             } else {
                 freshAt = now;
                 frameCount++;
-                menuFpsFrame(&fps, now);
+                menuFpsFrame(&fps, now, mhzNow);
             }
             if (now < sleepingUntil)
                 frame = NULL;
-            else if (!repeated && !paced) // Такая игра сама не быстрее 30, ожидание сбило бы ее.
+            else if (!repeated)
                 holdFrame(now);
         }
     }
@@ -691,6 +744,7 @@ static void clear(void) {
     closingUntil = sleepingUntil = frameAt = 0;
     resumeGame();
     game = gameGuid = gameExited = clockMode = 0;
+    coreBusyAt = 0;
     memset(&fps, 0, sizeof fps);
     // Плагин возврата замечает игру, пока она еще запускается: черный экран не прерываем.
     if (!launching)
@@ -894,18 +948,42 @@ int horizonClockMode(int mode) {
     return result;
 }
 
+int horizonCoreLoad(int busy, int peak) {
+    int state, result = -1;
+    ENTER_SYSCALL(state);
+    if (shell && ksceKernelGetProcessId() == shell && busy >= 0 && busy <= 300) {
+        coreBusy = busy;
+        corePeak = peak;
+        coreBusyAt = ksceKernelGetSystemTimeWide();
+        result = 0;
+    }
+    EXIT_SYSCALL(state);
+    return result;
+}
+
+// Пока меню открыто - то же число, что в нем.
+static int mhzShown(void) {
+    const int average = menuMhzAverage(&fps);
+    return average ? average : mhzNow;
+}
+
 int horizonClockInfo(int what) {
     int state, result = -1;
     ENTER_SYSCALL(state);
     if (shell && ksceKernelGetProcessId() == shell)
         result = what == horizonInfoFps      ? menuFpsAverage(&fps)
-                 : what == horizonInfoMhz    ? cpuMhz
+                 : what == horizonInfoMhz    ? mhzShown()
                  : what == horizonInfoFrames ? (int)frameCount
                  : what == horizonInfoHeld   ? (int)framesHeld
                  : what == horizonInfoMode   ? clockMode
                  : what == horizonInfoRepeated ? (int)framesRepeated
                  : what == horizonInfoSpare    ? clockSpare
                  : what == horizonInfoGoal     ? gameClock.goal
+                 : what == horizonInfoLevel    ? gameClock.level
+                 : what == horizonInfoGpu      ? graphicsBase[0] != 0
+                 : what == horizonInfoGpuWindows ? (int)gameClock.gpuWindows
+                 : what == horizonInfoUselessCpu ? (int)gameClock.useless[gameAxisCpu]
+                 : what == horizonInfoUselessGpu ? (int)gameClock.useless[gameAxisGpu]
                  : what == horizonInfoLows    ? (int)gameClock.lows
                  : what == horizonInfoChanges ? (int)gameClock.changes
                  : what >= horizonInfoLevels && what < horizonInfoLevels + gameClockLevels

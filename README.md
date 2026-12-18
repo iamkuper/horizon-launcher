@@ -51,6 +51,8 @@ Settings > Power & Brightness > Adaptive clock in games. You can also change it 
 | Always 500 MHz | Overclock. The GPU and bus are raised too |
 | Always 444 MHz | The highest standard clock |
 
+In the target FPS modes the CPU and GPU clocks are chosen separately. The CPU goes above 333 MHz only while one of the cores is almost fully loaded. If a game stays slow with free cores, a higher clock would not help it. You can still force 444 or 500 MHz and compare. The in-game menu shows the average CPU clock and the load of each core.
+
 500 MHz is above the standard limit of the console. It uses more battery and produces more heat. Turn off other overclocking plugins such as Lolita500 or PSVshell profiles, otherwise they will compete for the clock.
 
 ### Wi-Fi in games

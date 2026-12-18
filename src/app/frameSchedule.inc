@@ -20,9 +20,9 @@ if (syncFrame != prevSyncFrame) {
 }
 
 // Повышаем частоты при подготовке видимых данных и установке пакетов.
-// Во время FTP-передачи сохраняем системные настройки частот.
+// Во время FTP-передачи и перед сном сохраняем системные настройки частот.
 PowerClocks::Mode prevMode = clocks.mode;
-if (ftp.uploading || webTransfer.receiving) {
+if (ftp.uploading || webTransfer.receiving || sleepSoon) {
     // После восстановления не опрашиваем и не выставляем частоты на каждом кадре.
     if (clocks.mode != PowerClocks::modeUnknown)
         clocks.restore();
@@ -114,7 +114,7 @@ if (!redraw) {
         limitWait(padRepeat.next);
     // Аналоговый стик Vita опрашивается напрямую, даже если SDL не прислал событие.
 #ifdef __vita__
-    limitWait(now + 33u);
+    limitWait(now + (screenDimmed ? pollDimmedMs : pollMs));
 #endif
     if (stickRepeat.direction)
         limitWait(stickRepeat.next);

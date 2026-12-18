@@ -1,5 +1,6 @@
 // Проверка логики возврата: cc tests/return_logic.c -o build/return_logic && build/return_logic
 #include "../plugin/return/logic.h"
+#include "../plugin/return/load.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -141,6 +142,27 @@ int main(void) {
         assert(!bootStep(&boot, &other, now, 5000) && boot.done && !bootStep(&boot, &ready, now, 9000));
         boot = (BootLogic){0, 1, 0, 0, 0}; // Настройка выключена.
         assert(!bootStep(&boot, &ready, now, 9000));
+    }
+    {
+        CoreLoad l = {0};
+        uint64_t idle[loadCores] = {0};
+        int64_t at = 5000000;
+        assert(loadDue(&l, at) && loadAverage(&l, 0) == -1);
+        loadSample(&l, at, idle);
+        assert(!l.count && !loadDue(&l, at + 500000));
+        // Занято, наполовину, свободно, и простой чуть больше прошедшего времени.
+        for (int i = 0; i < 12; i++) {
+            at += 1000000;
+            idle[1] += 500000, idle[2] += 1000000, idle[3] += 1000400;
+            loadSample(&l, at, idle);
+        }
+        assert(l.count == loadParts && loadAverage(&l, 0) == 100 && loadAverage(&l, 1) == 50);
+        assert(!loadAverage(&l, 2) && !loadAverage(&l, 3));
+        assert(loadBusy(&l) == 150 && loadPeak(&l) == 100);
+        // Время в меню не попадает в среднее.
+        loadPause(&l);
+        loadSample(&l, at + 60000000, idle);
+        assert(loadAverage(&l, 1) == 50 && l.at == at + 60000000);
     }
     puts("return logic: PASS");
 }

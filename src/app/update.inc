@@ -377,6 +377,9 @@ unsigned powerEvents = powerLifecycle.events.exchange(0);
 if (powerEvents) {
     char detail[32];
     std::snprintf(detail, sizeof detail, "flags=%08X", powerEvents);
+    // Пока система засыпает, на карту не пишем.
+    if (powerEvents & (SCE_POWER_CB_SYSTEM_SUSPEND | SCE_POWER_CB_APP_SUSPEND))
+        startupLog.hold();
     startupLog.mark("power.hardware.event", detail);
     if (powerEvents & (SCE_POWER_CB_SYSTEM_SUSPEND | SCE_POWER_CB_APP_SUSPEND)) {
         powerSuspended = true;
@@ -1312,37 +1315,61 @@ if (coverAsync && !libScanning && !screenDimmed && (Uint32)(now - lastInput) >= 
     }
 }
 
-// Автосон гасит дисплей. Переход в системный сон остается за Vita.
-// Фоновые операции и питание от сети удерживают систему от автосна.
+// Автосон: свое время стоит в системном таймере, и усыпляет приставку система. Прямой запрос сна
+// пробовали: приставка иногда зависала, не уснув. Незадолго до срока экран гаснет, Horizon закрывает
+// сеть и возвращает обычные частоты. Фоновые операции и питание от сети удерживают от сна, экран при
+// этом черный.
 const Uint32 sleepDelays[] = {0, 60000, 180000, 300000, 600000, 900000};
+systemTimers.chooseSleep((int)(sleepDelays[settings.values[7]] / 1000u));
+// Гаснем чуть раньше: экран успевает потемнеть до подготовки ко сну.
+Uint32 sleepDelay = deviceStatus.powerOnline || !settings.values[7]
+                        ? 0
+                        : sleepDelays[settings.values[7]] - sleepPrepareMs - 2000u;
 #ifdef __vita__
 // Без сети очередь только ждет, поэтому она не должна разряжать батарею.
 bool queueNeedsPower = updatesWorking || (updates.busy() && deviceStatus.network == 1);
 bool preventSystemSleep = textEntryActive || deviceStatus.powerOnline ||
-                          (queueNeedsPower && !systemUiPausedDownloads) || ftpActivity;
-if (preventSystemSleep && !powerSleepLock) {
-    powerSleepLock = sceKernelPowerLock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND) >= 0;
-} else if (!preventSystemSleep && powerSleepLock) {
-    sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
-    powerSleepLock = false;
-}
-#endif
-#ifdef __vita__
+                          (queueNeedsPower && !systemUiPausedDownloads) || ftpActivity ||
+                          uninstaller.thread || updaterSetup.installing.load();
 if (preventSystemSleep)
     sleepBlockedAt = now;
 {
-    // Системный таймер идет от последнего нажатия или от конца фоновой работы.
-    const Uint32 idle = std::min((Uint32)(now - lastInput), (Uint32)(now - sleepBlockedAt));
-    const bool soon = systemTimers.sleepMs > sleepPrepareMs && !preventSystemSleep &&
-                      idle >= systemTimers.sleepMs - sleepPrepareMs;
+    // Когда именно уснет система, точно не узнать: фоновая работа может не сдвигать ее таймер.
+    // Поэтому готовимся заранее, а пока сеть не закрыта, сон запрещен.
+    const bool near = systemTimers.sleepMs > sleepPrepareMs &&
+                      (Uint32)(now - lastInput) >= systemTimers.sleepMs - sleepPrepareMs;
+    const bool soon = near && !preventSystemSleep && (Uint32)(now - sleepBlockedAt) >= sleepPrepareMs &&
+                      (Uint32)(now - sleepPowerChanged) >= systemTimers.sleepMs - sleepPrepareMs;
+    static Uint32 soonAt = 0;
+    static bool prepared = false;
     if (soon != sleepSoon) {
         sleepSoon = soon;
+        soonAt = now;
+        prepared = false;
         startupLog.mark(soon ? "power.sleep.prepare" : "power.sleep.prepare.cancelled");
+        if (!soon && !powerSuspended)
+            startupLog.release(false);
         redraw = redraw || !soon;
+    }
+    // Ждем закрытия сети и пару секунд тишины. Зависший поток не должен держать приставку вечно.
+    const Uint32 waited = now - soonAt;
+    if (soon && !prepared &&
+        ((waited >= 2000u && ftp.stopFinished() && !ftp.running && !localName.thread &&
+          (!webTransfer.thread || webTransfer.done)) ||
+         waited >= 10000u)) {
+        prepared = true;
+        startupLog.mark("power.sleep.ready", waited >= 10000u ? "timeout" : "");
+        startupLog.hold();
+    }
+    const bool lock = preventSystemSleep || (near && !prepared);
+    if (lock && !powerSleepLock) {
+        powerSleepLock = sceKernelPowerLock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND) >= 0;
+    } else if (!lock && powerSleepLock) {
+        sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+        powerSleepLock = false;
     }
 }
 #endif
-Uint32 sleepDelay = deviceStatus.powerOnline ? 0 : sleepDelays[settings.values[7]];
 if (!textEntryActive && !sleepSoon && sleepDelay > 0 && !idleDisplayOff && (Uint32)(now - lastInput) >= sleepDelay &&
     (Uint32)(now - sleepPowerChanged) >= sleepDelay) {
     // Черный кадр оставляет управление дисплеем системе Vita.

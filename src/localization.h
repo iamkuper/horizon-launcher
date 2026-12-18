@@ -197,6 +197,7 @@ static std::string tr(const std::string &value) {
         {"Could not save launch history", "Не удалось сохранить историю запусков"},
         {"Could not restore launch history", "Не удалось восстановить историю запусков"},
         {"Auto sleep", "Автосон"},
+        {"System default", "Как в системе"},
         {"1 minute", "1 минута"},
         {"3 minutes", "3 минуты"},
         {"5 minutes", "5 минут"},

@@ -290,6 +290,27 @@ struct StartupTrace {
     SceUID fd = -1;
     SceInt64 startedUs = 0;
     volatile int writeLock = 0;
+    // Вокруг сна карта может быть недоступна, и запись способна подвесить приставку:
+    // строки тогда копим в памяти. 0: пишем сразу, -1: сон, иначе время, с которого можно писать.
+    static constexpr SceInt64 afterSleepUs = 5000000;
+    SceInt64 writeFrom = 0;
+    std::string held;
+
+    void hold() {
+        lock();
+        writeFrom = -1;
+        __sync_lock_release(&writeLock);
+    }
+    void release(bool slept) {
+        lock();
+        if (writeFrom)
+            writeFrom = slept ? sceKernelGetSystemTimeWide() + afterSleepUs : 1;
+        __sync_lock_release(&writeLock);
+    }
+    void lock() {
+        while (__sync_lock_test_and_set(&writeLock, 1))
+            sceKernelDelayThread(1000);
+    }
 
     void begin() {
         startedUs = sceKernelGetSystemTimeWide();
@@ -313,15 +334,23 @@ struct StartupTrace {
         perfTrace.mark(stage);
         if (fd < 0 || !stage)
             return;
-        while (__sync_lock_test_and_set(&writeLock, 1))
-            sceKernelDelayThread(1000);
+        lock();
         SceInt64 now = sceKernelGetSystemTimeWide();
         double elapsedMs = now >= startedUs ? (double)(now - startedUs) / 1000.0 : 0.0;
         char line[256];
         int length = std::snprintf(line, sizeof(line), "%9.3f ms  %s%s%s\n", elapsedMs, stage,
                                    detail ? "  " : "", detail ? detail : "");
-        if (length > 0)
-            sceIoWrite(fd, line, (SceSize)std::min<int>(length, sizeof(line) - 1));
+        length = std::min<int>(length, sizeof(line) - 1);
+        if (length > 0 && writeFrom && (writeFrom < 0 || now < writeFrom)) {
+            if (held.size() < 8192)
+                held.append(line, (size_t)length);
+        } else if (length > 0) {
+            writeFrom = 0;
+            if (!held.empty())
+                sceIoWrite(fd, held.data(), (SceSize)held.size());
+            held.clear();
+            sceIoWrite(fd, line, (SceSize)length);
+        }
         __sync_lock_release(&writeLock);
     }
 
@@ -337,6 +366,8 @@ static StartupTrace *startupTrace = nullptr;
 struct StartupTrace {
     void begin() {
     }
+    void hold() {}
+    void release(bool) {}
     void mark(const char *stage, const char * = nullptr) {
         perfTrace.mark(stage);
     }

@@ -44,8 +44,13 @@ enum { horizonInfoFps, horizonInfoMhz, horizonInfoFrames, horizonInfoHeld, horiz
        horizonInfoMode, horizonInfoRepeated,
        horizonInfoSpare, horizonInfoGoal, // Запас в процентах и кадры x10, с которыми плагин смирился.
        // Итог адаптивного режима: просадки, смены частоты и окна измерения на каждой ступени.
+       horizonInfoLevel, // Ступень из clock.h прямо сейчас.
+       horizonInfoGpu,   // Поднята ли графика прямо сейчас.
+       horizonInfoGpuWindows, horizonInfoUselessCpu, horizonInfoUselessGpu, // Сколько раз не помогло.
        horizonInfoLows, horizonInfoChanges, horizonInfoLevels };
 int horizonClockInfo(int what);
+// Нагрузка трех ядер игр в сумме и самого занятого, %. Вызывает плагин возврата раз в секунду, пока игра на экране.
+int horizonCoreLoad(int busy, int peak);
 
 // Подключен ли вызов. Если модуля ядра нет или он прежний, обращение к его функции роняет приложение,
 // поэтому сначала ищем в ней команду системного вызова: movw r12, #номер; svc 0; bx lr.

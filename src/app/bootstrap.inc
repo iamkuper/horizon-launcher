@@ -906,6 +906,7 @@ bool storageInitialized = false;
 Uint32 nextStorageUpdate = SDL_GetTicks() + 15000;
 Uint32 nextPowerTick = 0;
 SystemPowerTimers systemTimers;
+systemTimers.recoverSleep();
 systemTimers.readSleep();
 systemTimers.takeDim();
 // Незадолго до штатного сна Horizon сам закрывает сеть и перестает рисовать.

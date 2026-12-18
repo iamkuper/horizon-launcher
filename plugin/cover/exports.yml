@@ -29,3 +29,4 @@ HorizonCover:
         - horizonGameAlive
         - horizonClockMode
         - horizonClockInfo
+        - horizonCoreLoad

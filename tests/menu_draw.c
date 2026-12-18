@@ -35,12 +35,18 @@ int main(void) {
     int64_t now = 5000000;
     assert(!menuFpsAverage(&fps));
     for (int i = 0; i < 150; i++)
-        menuFpsFrame(&fps, now += 33333);
+        menuFpsFrame(&fps, now += 33333, 500);
     assert(menuFpsAverage(&fps) == 3000);
+    assert(menuMhzAverage(&fps) == 500);
     now += 3600000000ll;
     for (int i = 0; i < 1200; i++)
-        menuFpsFrame(&fps, now += 16667);
+        menuFpsFrame(&fps, now += 16667, 333);
     assert(menuFpsAverage(&fps) == 6000);
+    assert(menuMhzAverage(&fps) == 333);
+    // Пять секунд на другой частоте из десяти дают середину.
+    for (int i = 0; i < 305; i++)
+        menuFpsFrame(&fps, now += 16667, 444);
+    assert(menuMhzAverage(&fps) > 380 && menuMhzAverage(&fps) < 397);
     uint32_t size;
     MenuArt *art = make(&size);
     assert(menuArtValid(art, size));
@@ -57,6 +63,8 @@ int main(void) {
             const MenuStatus status = {rand() % 40 - 5, rand() % 90 - 9, rand() % 130 - 9,
                                        rand() % 8 - 2,  rand() % 2,      rand() % 90000 - 50,
                                        rand() % 20 - 3, rand() % 130 - 9, rand() % 9000 - 9,
+                                       rand() % 2,
+                                       {rand() % 130 - 9, rand() % 130 - 9, 100, rand() % 130 - 9},
                                        rand() % 1200 - 9, rand() % 1200 - 9};
             MenuPlaces places, panel;
             menuLayout(&places, copy, &status);

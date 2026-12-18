@@ -6,7 +6,7 @@
 #include "clock.h"
 
 enum {
-    menuMagic = 0x354E4D48, // HMN5
+    menuMagic = 0x364E4D48, // HMN6
     menuWidth = 960,
     menuHeight = 544,
     menuArtLimit = 384 * 1024,
@@ -14,7 +14,7 @@ enum {
     // Часть экрана, которая меняется при выборе пункта.
     menuPanelX = 310, menuPanelY = 274, menuPanelW = 340, menuPanelH = 190,
     menuItemY = 280, menuItemStep = 52,
-    menuPlacesLimit = 64,
+    menuPlacesLimit = 80,
     menuLoadTitles = 12 // Названия загрузок, остальные показываем без названия.
 };
 
@@ -33,6 +33,7 @@ enum MenuSpriteId {
     // Нижние углы: средний FPS слева, частота процессора справа.
     menuFpsPill = menuLoadTitle + menuLoadTitles, menuFps, menuCpuPill, menuMhz, menuDigitInfo,
     menuPoint = menuDigitInfo + 10, // Запятая дробного числа.
+    menuInfoGap, menuInfoSpace, menuInfoPercent, // Нагрузка ядер после частоты.
     // Пункты. Подложка ставится под выбранный, надписи есть обычные и выбранные.
     menuItemPill, menuWarning, menuArrowLeft, menuArrowRight,
     menuResumeText, menuCloseText = menuResumeText + 2, menuClockText = menuCloseText + 2,
@@ -58,6 +59,7 @@ typedef struct {
     int hour, minute, battery, wifi, plane, played; // wifi 0..4, played в минутах.
     // Загрузка: номер названия или -1, если ничего не качается. Процент и минуты: -1, если неизвестны.
     int load, percent, left;
+    int coresKnown, cores[4]; // Нагрузка ядер в процентах.
     int fps, mhz; // Заполняет модуль ядра, 0: неизвестно. FPS в сотых.
 } MenuStatus;
 
@@ -66,21 +68,24 @@ enum { menuFpsParts = 10, menuFpsPartUs = 1000000, menuFpsGapUs = 1500000 };
 typedef struct {
     int64_t last, from;
     uint32_t frames[menuFpsParts], time[menuFpsParts]; // Время в микросекундах.
+    uint32_t mhz[menuFpsParts], mhzSum; // Частота процессора: средняя за часть и сумма МГц на время.
     uint32_t count, next;
 } MenuFps;
 
-static inline void menuFpsFrame(MenuFps *f, int64_t now) {
+static inline void menuFpsFrame(MenuFps *f, int64_t now, int mhz) {
     if (!f->last || now < f->last || now - f->last > menuFpsGapUs) {
         f->from = now;
-        f->count = 0;
+        f->count = f->mhzSum = 0;
     } else {
         f->count++;
+        f->mhzSum += (uint32_t)mhz * (uint32_t)(now - f->last) / 100;
         if (now - f->from >= menuFpsPartUs) {
             f->frames[f->next] = f->count;
             f->time[f->next] = (uint32_t)(now - f->from);
+            f->mhz[f->next] = f->mhzSum / (f->time[f->next] / 100);
             f->next = (f->next + 1) % menuFpsParts;
             f->from = now;
-            f->count = 0;
+            f->count = f->mhzSum = 0;
         }
     }
     f->last = now;
@@ -95,6 +100,16 @@ static inline int menuFpsAverage(const MenuFps *f) {
     }
     const uint32_t ms = us / 1000;
     return ms ? (int)((frames * 100000 + ms / 2) / ms) : 0;
+}
+
+// Средняя частота процессора за то же время, что и FPS.
+static inline int menuMhzAverage(const MenuFps *f) {
+    uint32_t sum = 0, ms = 0;
+    for (int i = 0; i < menuFpsParts; i++) {
+        sum += f->mhz[i] * (f->time[i] / 1000);
+        ms += f->time[i] / 1000;
+    }
+    return ms ? (int)((sum + ms / 2) / ms) : 0;
 }
 
 typedef struct {
@@ -202,6 +217,18 @@ static inline void menuTag(MenuPlaces *p, const MenuArt *art, int pill, int unit
                        : menuNumber(p, art, menuDigitInfo, value, 1, x + s->advance));
 }
 
+// Нагрузка ядер: " · 95 40 20 10%". Без p только измеряет.
+static inline int menuCores(MenuPlaces *p, const MenuArt *art, const MenuStatus *status, int x) {
+    if (!status->coresKnown)
+        return x;
+    for (int i = 0; i < 4; i++) {
+        const int gap = i ? menuInfoSpace : menuInfoGap;
+        x = p ? menuWord(p, art, gap, x) : x + art->sprites[gap].advance;
+        x = menuNumber(p, art, menuDigitInfo, menuClamp(status->cores[i], 0, 100), 1, x);
+    }
+    return p ? menuWord(p, art, menuInfoPercent, x) : x + art->sprites[menuInfoPercent].advance;
+}
+
 // Раскладывает все, кроме пунктов.
 static inline void menuLayout(MenuPlaces *p, const MenuArt *art, const MenuStatus *status) {
     static const int plain[] = {menuCover, menuTitle, menuHints, menuBattery};
@@ -256,8 +283,13 @@ static inline void menuLayout(MenuPlaces *p, const MenuArt *art, const MenuStatu
         menuPut(p, art, menuWifi + menuClamp(status->wifi, 1, 4) - 1, s[menuWifi].x);
     if (status->fps > 0)
         menuTag(p, art, menuFpsPill, menuFps, menuClamp(status->fps, 1, 99999), 1, 50, 0);
-    if (status->mhz > 0) // Правый край вровень с батареей.
-        menuTag(p, art, menuCpuPill, menuMhz, menuClamp(status->mhz, 1, 999), 0, 0, 910);
+    if (status->mhz > 0) { // Правый край вровень с батареей.
+        const int width = menuCores(0, art, status, 0), place = p->count;
+        menuTag(p, art, menuCpuPill, menuMhz, menuClamp(status->mhz, 1, 999), 0, 0, 910 - width);
+        if (place < p->count)
+            p->items[place].stretch += width;
+        menuCores(p, art, status, 910 - 12 - width);
+    }
 }
 
 // clock - выбранная частота в игре, значения из clock.h.

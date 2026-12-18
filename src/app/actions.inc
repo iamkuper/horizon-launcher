@@ -56,6 +56,7 @@ auto handOverDownloads = [&]() {
 auto requestAppLaunch = [&](const std::string &id) {
     clocks.restore();
     systemTimers.returnDim();
+    systemTimers.returnSleep(); // Если запуск не удастся, главный цикл поставит свое время снова.
     // Блокировка главного потока могла остаться после остановки загрузки.
     if (powerSleepLock) {
         sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
@@ -939,6 +940,7 @@ auto leavePowerSuspend = [&](const char *reason) {
     powerSuspended = false;
     char detail[48];
     std::snprintf(detail, sizeof detail, "%s %u ms", reason, SDL_GetTicks() - powerSuspendedAt);
+    startupLog.release(true);
     startupLog.mark("power.suspend.left", detail);
     clocks.restore();
     if (!storeKeyboardOpen && !renameOpen)

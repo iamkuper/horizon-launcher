@@ -43,8 +43,8 @@ struct PowerLifecycle {
 #endif
 
 // Системные таймеры Vita в секундах, 0 - никогда.
-// Приглушением в Horizon управляем сами, поэтому системное отключаем,
-// а при запуске игры и выходе возвращаем прежнее значение.
+// Приглушением в Horizon управляем сами, поэтому системное отключаем. Свое время автосна ставим
+// в системный таймер: усыпляет приставку всегда система. При запуске игры и выходе возвращаем прежнее.
 struct SystemPowerTimers {
     Uint32 sleepMs = 0;
 #ifdef __vita__
@@ -52,6 +52,10 @@ struct SystemPowerTimers {
     static constexpr const char *savedPath = HORIZON_DATA_DIR "/system_dim.txt";
     int savedDim = 0;
     bool dimOff = false;
+    static constexpr const char *sleepCategory = "/CONFIG/POWER_SAVING", *sleepKey = "suspend_interval";
+    static constexpr const char *savedSleepPath = HORIZON_DATA_DIR "/system_sleep.txt";
+    int savedSleep = -1; // Системное значение, пока вместо него стоит наше, -1: стоит системное.
+    int sleepChosen = 0;
 
     static bool read(const char *category, const char *name, int &seconds) {
         const int result = sceRegMgrGetKeyInt(category, name, &seconds);
@@ -69,7 +73,57 @@ struct SystemPowerTimers {
     }
     void readSleep() {
         int seconds = 0;
-        sleepMs = read("/CONFIG/POWER_SAVING", "suspend_interval", seconds) ? (Uint32)seconds * 1000u : 0u;
+        sleepMs = read(sleepCategory, sleepKey, seconds) ? (Uint32)seconds * 1000u : 0u;
+    }
+    static bool writeSleep(int seconds) {
+        const int result = sceRegMgrSetKeyInt(sleepCategory, sleepKey, seconds);
+        char detail[48];
+        std::snprintf(detail, sizeof detail, "%d rc=%08X", seconds, (unsigned)result);
+        startupMark("power.system_sleep.set", detail);
+        return result >= 0;
+    }
+    // Horizon закрыли принудительно: в системе осталось наше время, прежнее лежит в файле.
+    void recoverSleep() {
+        FILE *f = std::fopen(savedSleepPath, "r");
+        if (!f)
+            return;
+        int saved = -1;
+        if (std::fscanf(f, "%d", &saved) == 1 && saved >= 0 && saved <= 86400)
+            savedSleep = saved;
+        std::fclose(f);
+        returnSleep();
+    }
+    // seconds 0: системное время без изменений. Повторные вызовы ничего не стоят.
+    void chooseSleep(int seconds) {
+        if (seconds == sleepChosen)
+            return;
+        sleepChosen = seconds;
+        if (!seconds) {
+            returnSleep();
+            return;
+        }
+        if (savedSleep < 0) {
+            int current = 0;
+            if (!read(sleepCategory, sleepKey, current))
+                return;
+            FILE *f = std::fopen(savedSleepPath, "w");
+            if (!f)
+                return;
+            const bool written = std::fprintf(f, "%d\n", current) > 0;
+            if (std::fclose(f) != 0 || !written)
+                return;
+            savedSleep = current;
+        }
+        writeSleep(seconds);
+        readSleep();
+    }
+    void returnSleep() {
+        if (savedSleep >= 0 && writeSleep(savedSleep)) {
+            savedSleep = -1;
+            std::remove(savedSleepPath);
+        }
+        sleepChosen = 0;
+        readSleep();
     }
     // Прежнее значение лежит в файле: если Horizon закрыли принудительно, его вернет следующий выход.
     void takeDim() {
@@ -102,6 +156,9 @@ struct SystemPowerTimers {
     }
 #else
     void readSleep() {}
+    void recoverSleep() {}
+    void chooseSleep(int) {}
+    void returnSleep() {}
     void takeDim() {}
     void returnDim() {}
 #endif
@@ -109,8 +166,8 @@ struct SystemPowerTimers {
 
 // Управление питанием и частотой обработки событий.
 
-static constexpr Uint32 frameMinMs = 33, pollMs = 33, pollIdleMs = 100, pollDimmedMs = 33,
-                        ftpIdleMs = 15000, prewarmIdleMs = 2500, sleepPrepareMs = 3000;
+static constexpr Uint32 frameMinMs = 33, pollMs = 33, pollIdleMs = 100, pollDimmedMs = 50,
+                        ftpIdleMs = 15000, prewarmIdleMs = 2500, sleepPrepareMs = 15000;
 // Ожидает события небольшими интервалами, чтобы реагировать на ввод без постоянной отрисовки.
 static void sleepUntilEvent(int waitMs, bool idle = false, bool dimmed = false) {
     Uint32 step = dimmed ? pollDimmedMs : (idle ? pollIdleMs : pollMs);

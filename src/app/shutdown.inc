@@ -5,6 +5,7 @@ traceAppTransition("process.shutdown.begin");
 appClosing.store(true);
 clocks.restore();
 systemTimers.returnDim();
+systemTimers.returnSleep();
 ftp.stop();
 webTransfer.stop();
 localName.stop();

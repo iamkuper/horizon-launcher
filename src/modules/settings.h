@@ -246,7 +246,7 @@ static std::string settingValue(const Settings &settings, int row) {
         return strength[value];
     }
     if (row == 7) {
-        const char *sleepOpt[] = {"Never",     "1 minute",   "3 minutes",
+        const char *sleepOpt[] = {"System default", "1 minute",   "3 minutes",
                                   "5 minutes", "10 minutes", "15 minutes"};
         return sleepOpt[value];
     }

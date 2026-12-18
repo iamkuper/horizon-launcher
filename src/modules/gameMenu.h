@@ -248,6 +248,9 @@ struct GameMenu {
             for (int i = 0; i < 10; ++i)
                 b.word(menuDigitInfo + i, y, std::string(1, (char)('0' + i)), size, 230);
             b.word(menuPoint, y, russianUi ? "," : ".", size, 230);
+            b.word(menuInfoGap, y, " · ", size, 230);
+            b.word(menuInfoSpace, y, "  ", size, 230);
+            b.word(menuInfoPercent, y, "%", size, 230);
         }
         b.word(menuColon, 29, ":", 20, 230);
         {

@@ -1104,7 +1104,7 @@ if (!menuBackdrop.empty()) {
     const struct tm *local = localtime(&clock);
     // На Mac нет данных о Wi-Fi, поэтому показываем пример сигнала.
     const MenuStatus status{local->tm_hour, local->tm_min, deviceStatus.battery, 3, previewPlane, 85,
-                            menuDownload ? 0 : -1, 41, 65, 5994, 444};
+                            menuDownload ? 0 : -1, 41, 65, 1, {97, 41, 22, 15}, 5994, 444};
     MenuPlaces places, panel;
     menuLayout(&places, menu, &status);
     menuPanel(&panel, menu, menuItem, menuClockMode);

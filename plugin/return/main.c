@@ -22,6 +22,7 @@
 #include "../cover/cover.h"
 #include "../cover/menu.h"
 #include "logic.h"
+#include "load.h"
 #include "radio.h"
 #include "../download/status.h"
 
@@ -42,7 +43,7 @@
 #define HORIZON "VLCH00001"
 
 enum { skipButton = SCE_CTRL_SELECT, skipWindow = 5000, stableAfter = 30000, coverLimit = 10000,
-       quietAfter = 5000, hiddenLimit = 60000, radioPause = 1000, radioStart = 10000 };
+       quietAfter = 5000, hiddenLimit = 60000, homeSilentLimit = 3000, radioPause = 1000, radioStart = 10000 };
 
 static volatile int running = 1;
 static int logging;
@@ -74,15 +75,19 @@ static struct {
     char lines[16][128];
 } quiet;
 
+static void noteLine(const char *line) {
+    if (!quiet.on)
+        writeFile(LOG, line, SCE_O_APPEND);
+    else if (quiet.used < 16)
+        sceClibMemcpy(quiet.lines[quiet.used++], line, 128);
+}
+
 static void note(const char *text, int value) {
     if (!logging)
         return;
     char line[128];
     sceClibSnprintf(line, sizeof line, "%u %s 0x%08X\n", ticks(), text, value);
-    if (!quiet.on)
-        writeFile(LOG, line, SCE_O_APPEND);
-    else if (quiet.used < 16)
-        sceClibMemcpy(quiet.lines[quiet.used++], line, sizeof line);
+    noteLine(line);
 }
 
 // asleep: приставка засыпает или только что проснулась.
@@ -232,7 +237,8 @@ static void menuUnlock(void) {
 
 // Внутри Horizon короткое нажатие PS открывает его главную страницу. Кнопка занята, только пока
 // Horizon отвечает: если он завис или свернут, PS работает как обычно.
-static void homeStep(SceUID pid) {
+static unsigned homeSilentAt; // 0: Horizon отвечает.
+static void homeStep(SceUID pid, int game, unsigned now) {
     static int locked;
     static SceUID refused;
     if (!menu.lock || !menu.unlock || (pid && pid == refused))
@@ -240,6 +246,18 @@ static void homeStep(SceUID pid) {
     if (!pid && !locked)
         return;
     const int alive = horizonHomeListen(pid, locked) == 1;
+    if (alive || !locked || game) {
+        homeSilentAt = 0;
+    } else {
+        // Horizon замолкает и тогда, когда приставка засыпает: в этот миг на карту не пишем и
+        // оболочку не трогаем. Кнопку возвращаем, только если он молчит дольше.
+        quietStep(1, now);
+        if (!homeSilentAt)
+            homeSilentAt = now ? now : 1;
+        if (now - homeSilentAt < homeSilentLimit)
+            return;
+        homeSilentAt = 0;
+    }
     if (alive && !locked) {
         const int result = menu.lock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN_2);
         note("home PS lock", result);
@@ -402,6 +420,55 @@ static void radioUpdate(ReturnState state, unsigned now) {
     }
 }
 
+static CoreLoad cores;
+
+// Раз в секунду, пока игра на экране. В журнал раз в десять секунд: FPS, частота и ядра рядом.
+static void loadStep(unsigned now, int playing) {
+    static unsigned writtenAt;
+    if (!playing) {
+        loadPause(&cores);
+        writtenAt = now;
+        return;
+    }
+    const int64_t time = sceKernelGetSystemTimeWide();
+    if (!loadDue(&cores, time))
+        return;
+    SceKernelSystemInfo info;
+    sceClibMemset(&info, 0, sizeof info);
+    info.size = sizeof info;
+    const int result = sceKernelGetSystemInfo(&info);
+    static int reported;
+    if (!reported) {
+        reported = 1;
+        note("core load", result);
+    }
+    if (result < 0)
+        return;
+    uint64_t idle[loadCores];
+    for (int i = 0; i < loadCores; i++)
+        sceClibMemcpy(&idle[i], &info.cpuInfo[i].idleClock, sizeof idle[i]);
+    const int measured = cores.at != 0;
+    loadSample(&cores, time, idle);
+    if (measured && cores.count && horizonLinked((const void *)horizonCoreLoad))
+        horizonCoreLoad(loadBusy(&cores), loadPeak(&cores));
+    if (!logging || !cores.count || now - writtenAt < 10000 ||
+        !horizonLinked((const void *)horizonClockInfo))
+        return;
+    writtenAt = now;
+    char line[128];
+    sceClibSnprintf(line, sizeof line,
+                    "%u play mode %d fps %d mhz %d step %d spare %d goal %d gpu %d held %d useless %d %d cores %d %d %d %d\n", now,
+                    horizonClockInfo(horizonInfoMode), horizonClockInfo(horizonInfoFps),
+                    horizonClockInfo(horizonInfoMhz), horizonClockInfo(horizonInfoLevel),
+                    horizonClockInfo(horizonInfoSpare), horizonClockInfo(horizonInfoGoal),
+                    horizonClockInfo(horizonInfoGpu), horizonClockInfo(horizonInfoHeld),
+                    horizonClockInfo(horizonInfoUselessCpu),
+                    horizonClockInfo(horizonInfoUselessGpu),
+                    loadAverage(&cores, 0), loadAverage(&cores, 1), loadAverage(&cores, 2),
+                    loadAverage(&cores, 3));
+    noteLine(line);
+}
+
 static void menuSendStatus(unsigned now) {
     MenuStatus status;
     SceDateTime clock;
@@ -428,6 +495,9 @@ static void menuSendStatus(unsigned now) {
     status.load = download.load;
     status.percent = download.percent;
     status.left = download.left;
+    status.coresKnown = cores.count > 0;
+    for (int i = 0; i < loadCores; i++)
+        status.cores[i] = loadAverage(&cores, i);
     horizonMenuStatus(&status);
     menu.statusAt = now;
 }
@@ -556,6 +626,7 @@ static int work(SceSize size, void *data) {
         if (slept()) {
             woke = 1; // До первого ответа системы.
             radio.woke = 1;
+            homeSilentAt = 0;
             quietStep(1, now);
             note("woke up, state", logic.state);
         }
@@ -570,7 +641,7 @@ static int work(SceSize size, void *data) {
             // Живую игру система прячет, когда засыпает.
             quietStep(in.game && seen.kept, now);
             if (home)
-                homeStep(in.game ? 0 : horizonPid); // Замок PS общий, меню игры важнее.
+                homeStep(in.game ? 0 : horizonPid, in.game, now); // Замок PS общий, меню игры важнее.
             if (!boot.done) {
                 in.cancel = skipHeld();
                 if (bootStep(&boot, &in, now, now - started)) {
@@ -607,9 +678,10 @@ static int work(SceSize size, void *data) {
                 if (menu.clock && horizonLinked((const void *)horizonClockInfo)) {
                     static const char *const names[gameClockLevels] = {
                         "clock 111 windows", "clock 222 windows", "clock 333 windows",
-                        "clock 333+gpu windows", "clock 444 windows", "clock 500 windows"};
+                        "clock 444 windows", "clock 500 windows"};
                     for (int i = 0; i < gameClockLevels; i++)
                         note(names[i], horizonClockInfo(horizonInfoLevels + i));
+                    note("clock gpu windows", horizonClockInfo(horizonInfoGpuWindows));
                     note("clock low windows", horizonClockInfo(horizonInfoLows));
                     note("clock changes", horizonClockInfo(horizonInfoChanges));
                 }
@@ -632,6 +704,7 @@ static int work(SceSize size, void *data) {
                 if (!armed)
                     menu.startedAt = now;
                 armed = gamePid;
+                sceClibMemset(&cores, 0, sizeof cores);
                 menuUnlock();
                 menuSendStatus(now);
                 const int loaded = menuLoad(game);
@@ -640,9 +713,11 @@ static int work(SceSize size, void *data) {
             }
             if (menu.ready && gamePid && gamePid == armed && !seen.kept) {
                 menuStep(now, gameApp);
+                loadStep(now, (menu.flags & (horizonMenuFront | horizonMenuOpen)) == horizonMenuFront);
             } else {
                 menuUnlock();
                 menu.flags = 0;
+                loadStep(now, 0);
             }
             if (action == returnReadMark) {
                 seen.pid = seen.kernel = 0;
@@ -676,7 +751,7 @@ static int work(SceSize size, void *data) {
     if (radio.logic.cut)
         radioRestoreNow();
     if (home)
-        homeStep(0);
+        homeStep(0, 1, 0);
     if (armed)
         horizonCoverOff();
     // Штатная выгрузка не считается неудачным запуском.
@@ -709,7 +784,7 @@ int module_start(SceSize size, const void *data) {
     sceIoRemove(OLDLOG);
     if (logging) {
         sceIoRename(LOG, OLDLOG);
-        writeFile(LOG, "Horizon Return 34\n", SCE_O_TRUNC);
+        writeFile(LOG, "Horizon Return 41\n", SCE_O_TRUNC);
     } else {
         sceIoRemove(LOG);
     }
