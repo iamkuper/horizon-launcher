@@ -86,8 +86,6 @@ startupLog.close();
 startupTrace = nullptr;
 perfTrace.close();
 #ifdef __vita__
-if (powerSleepLock)
-    sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
 // Запускает Horizon заново. Если FTP так и не закрылся, только выходим:
 // перезапуск с живым сетевым потоком зависает.
 auto restartProcess = [&]() {

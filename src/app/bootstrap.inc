@@ -887,7 +887,6 @@ if (needAsyncScan) {
     startupLog.mark("library.scan.queued");
 }
 
-bool powerSleepLock = false;
 Uint32 sleepPowerChanged = SDL_GetTicks();
 FtpService ftp;
 WebTransfer webTransfer;

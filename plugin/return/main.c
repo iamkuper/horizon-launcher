@@ -784,7 +784,7 @@ int module_start(SceSize size, const void *data) {
     sceIoRemove(OLDLOG);
     if (logging) {
         sceIoRename(LOG, OLDLOG);
-        writeFile(LOG, "Horizon Return 41\n", SCE_O_TRUNC);
+        writeFile(LOG, "Horizon Return 42\n", SCE_O_TRUNC);
     } else {
         sceIoRemove(LOG);
     }

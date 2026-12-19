@@ -50,14 +50,7 @@ struct UpdaterSetup {
         std::string().swap(body);
         if (ready) {
             self.installing.store(true);
-#ifdef __vita__
-            bool locked = sceKernelPowerLock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND) >= 0;
-#endif
             ready = installVerifiedPackage(vpk, base + ".extract", updaterTitleId);
-#ifdef __vita__
-            if (locked)
-                sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
-#endif
             self.installing.store(false);
         }
         std::remove(vpk.c_str());

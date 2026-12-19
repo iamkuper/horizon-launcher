@@ -1201,10 +1201,6 @@ struct UpdateService {
             }
             self->active = true;
             SDL_UnlockMutex(self->mutex);
-#ifdef __vita__
-            bool powerLocked =
-                sceKernelPowerLock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND) >= 0;
-#endif
             for (;;) {
                 SDL_LockMutex(self->mutex);
                 int next = self->nextReadyJob(SDL_GetTicks());
@@ -1368,10 +1364,6 @@ struct UpdateService {
                     self->progress = {};
                 SDL_UnlockMutex(self->mutex);
             }
-#ifdef __vita__
-            if (powerLocked)
-                sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
-#endif
             // Подтверждаем остановку только после выхода из обработки задания
             // и освобождения блокировки питания.
             SDL_LockMutex(self->mutex);

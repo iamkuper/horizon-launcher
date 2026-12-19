@@ -392,10 +392,6 @@ if (powerEvents) {
         ftp.stop();
         webTransfer.stopping = true;
         localName.stopping = true;
-        if (powerSleepLock) {
-            sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
-            powerSleepLock = false;
-        }
     }
     if (powerEvents & (SCE_POWER_CB_SYSTEM_RESUME | SCE_POWER_CB_APP_RESUME)) {
         leavePowerSuspend("resume");
@@ -1195,12 +1191,6 @@ bool ftpActivity = ftp.uploading || webTransfer.receiving ||
 #ifdef __vita__
 ftpActivity = ftpActivity || ftpvita_get_transfer_count() > 0;
 #endif
-#ifdef __vita__
-if (ftpActivity && SDL_TICKS_PASSED(now, nextPowerTick)) {
-    sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
-    nextPowerTick = now + 2000;
-}
-#endif
 const Uint32 ftpIdleDelays[] = {15000, 60000, 180000, 300000, 600000, 0};
 Uint32 ftpIdleTimeout = ftpIdleDelays[settings.ftpIdleTimeout];
 // Кнопка на странице в браузере считается действием так же, как нажатие на приставке.
@@ -1317,29 +1307,56 @@ if (coverAsync && !libScanning && !screenDimmed && (Uint32)(now - lastInput) >= 
 
 // Автосон: свое время стоит в системном таймере, и усыпляет приставку система. Прямой запрос сна
 // пробовали: приставка иногда зависала, не уснув. Незадолго до срока экран гаснет, Horizon закрывает
-// сеть и возвращает обычные частоты. Фоновые операции и питание от сети удерживают от сна, экран при
+// сеть. Фоновые операции и питание от сети удерживают от сна, экран при
 // этом черный.
 const Uint32 sleepDelays[] = {0, 60000, 180000, 300000, 600000, 900000};
 systemTimers.chooseSleep((int)(sleepDelays[settings.values[7]] / 1000u));
 // Гаснем чуть раньше: экран успевает потемнеть до подготовки ко сну.
-Uint32 sleepDelay = deviceStatus.powerOnline || !settings.values[7]
+// При «Как в системе» тоже: фоновая работа не дает системе погасить экран самой.
+#ifdef __vita__
+const Uint32 sleepAfter = systemTimers.sleepMs;
+#else
+const Uint32 sleepAfter = sleepDelays[settings.values[7]];
+#endif
+Uint32 sleepDelay = deviceStatus.powerOnline || sleepAfter <= sleepPrepareMs + 2000u
                         ? 0
-                        : sleepDelays[settings.values[7]] - sleepPrepareMs - 2000u;
+                        : sleepAfter - sleepPrepareMs - 2000u;
 #ifdef __vita__
 // Без сети очередь только ждет, поэтому она не должна разряжать батарею.
 bool queueNeedsPower = updatesWorking || (updates.busy() && deviceStatus.network == 1);
 bool preventSystemSleep = textEntryActive || deviceStatus.powerOnline ||
                           (queueNeedsPower && !systemUiPausedDownloads) || ftpActivity ||
                           uninstaller.thread || updaterSetup.installing.load();
-if (preventSystemSleep)
+// sceKernelPowerLock не годится: система все равно усыпляла приставку посреди передачи, а после
+// снятия могла не уснуть до конца. Поэтому, пока спать нельзя, сбрасываем ее отсчет.
+if (preventSystemSleep) {
     sleepBlockedAt = now;
+    if (SDL_TICKS_PASSED(now, nextPowerTick)) {
+        nextPowerTick = now + 2000;
+        const int result = sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
+        static int lastResult = 1;
+        if (result != lastResult) {
+            lastResult = result;
+            char detail[24];
+            std::snprintf(detail, sizeof detail, "rc=%08X", (unsigned)result);
+            startupLog.mark("power.sleep.tick", detail);
+        }
+    }
+}
 {
-    // Когда именно уснет система, точно не узнать: фоновая работа может не сдвигать ее таймер.
-    // Поэтому готовимся заранее, а пока сеть не закрыта, сон запрещен.
-    const bool near = systemTimers.sleepMs > sleepPrepareMs &&
-                      (Uint32)(now - lastInput) >= systemTimers.sleepMs - sleepPrepareMs;
-    const bool soon = near && !preventSystemSleep && (Uint32)(now - sleepBlockedAt) >= sleepPrepareMs &&
-                      (Uint32)(now - sleepPowerChanged) >= systemTimers.sleepMs - sleepPrepareMs;
+    static bool blocked = false;
+    if (blocked != preventSystemSleep) {
+        blocked = preventSystemSleep;
+        char detail[96];
+        std::snprintf(detail, sizeof detail, "text=%d power=%d queue=%d ftp=%d other=%d", textEntryActive,
+                      deviceStatus.powerOnline, queueNeedsPower && !systemUiPausedDownloads, ftpActivity,
+                      uninstaller.thread || updaterSetup.installing.load());
+        startupLog.mark(blocked ? "power.sleep.blocked" : "power.sleep.allowed", detail);
+    }
+    // Отсчет системы идет от последнего нажатия или от конца фоновой работы. Готовимся с запасом.
+    const Uint32 idle = std::min((Uint32)(now - lastInput), (Uint32)(now - sleepBlockedAt));
+    const bool soon = systemTimers.sleepMs > sleepPrepareMs && !preventSystemSleep &&
+                      idle >= systemTimers.sleepMs - sleepPrepareMs;
     static Uint32 soonAt = 0;
     static bool prepared = false;
     if (soon != sleepSoon) {
@@ -1351,7 +1368,7 @@ if (preventSystemSleep)
             startupLog.release(false);
         redraw = redraw || !soon;
     }
-    // Ждем закрытия сети и пару секунд тишины. Зависший поток не должен держать приставку вечно.
+    // Сеть закрыта: дальше до самого сна на карту не пишем.
     const Uint32 waited = now - soonAt;
     if (soon && !prepared &&
         ((waited >= 2000u && ftp.stopFinished() && !ftp.running && !localName.thread &&
@@ -1360,13 +1377,6 @@ if (preventSystemSleep)
         prepared = true;
         startupLog.mark("power.sleep.ready", waited >= 10000u ? "timeout" : "");
         startupLog.hold();
-    }
-    const bool lock = preventSystemSleep || (near && !prepared);
-    if (lock && !powerSleepLock) {
-        powerSleepLock = sceKernelPowerLock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND) >= 0;
-    } else if (!lock && powerSleepLock) {
-        sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
-        powerSleepLock = false;
     }
 }
 #endif

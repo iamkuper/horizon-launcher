@@ -14,7 +14,7 @@ static constexpr int storeFilterY = 76, storeFilterH = 30, storeCardW = 279, sto
 // Единственное место с версией: отсюда ее берут интерфейс, сетевые запросы и скрипты сборки.
 // Для проверки обновлений на Mac версию можно подменить: HORIZON_TEST_VERSION=0.8.4 ./build_mac.sh
 #ifndef HORIZON_VERSION
-#define HORIZON_VERSION "0.9.1"
+#define HORIZON_VERSION "0.9.2"
 #endif
 static constexpr const char *appVersion = HORIZON_VERSION;
 static constexpr int tabStartX = 76, tabY = 97, tabH = 34, tabGap = 13, tabPadding = 19,

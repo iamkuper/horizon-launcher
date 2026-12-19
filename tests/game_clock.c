@@ -279,6 +279,33 @@ int main(void) {
         printf("city %2u: %d MHz, above 333 %d%%\n", city, (int)(mhz / 3600), high / 36);
         assert(high / 36 <= 10);
     }
+    // Гонка раскладывает работу на все три ядра: в тяжелых местах сумма около 180%, но ни одно
+    // ядро не занято больше 87%. Частота ей помогает, и ее надо поднимать.
+    for (unsigned race = 1; race <= 6; race++) {
+        unsigned seed = race * 977;
+        int need = 85000, until = 0;
+        int64_t mhz = 0, frames = 0, best = 0;
+        gameClockInit(&c, 30, top);
+        for (int i = 0; i < 3600; i++) {
+            now += gameClockWindowUs(30);
+            seed = seed * 1103515245u + 12345u;
+            const int dice = (int)(seed >> 16 & 0x7FFF), f = gameClockMhz[c.level];
+            if (i >= until) {
+                need = 70000 + dice % 25000;
+                until = i + 8 + dice / 70 % 40;
+            }
+            int fps = 300 * 180 * f / need, most = 300 * 180 * 500 / need;
+            fps = (fps < 300 ? fps : 300) + dice % 13 - 6;
+            c.busy = need / 300 * fps / f + dice % 15 - 7;
+            c.peak = c.busy * (38 + dice % 8) / 100;
+            gameClockWindow(&c, now, fps, 0);
+            mhz += f;
+            frames += fps;
+            best += most < 300 ? most : 300;
+        }
+        printf("race %u: %d MHz, %d%% of possible frames\n", race, (int)(mhz / 3600), (int)(frames * 100 / best));
+        assert(frames * 100 >= best * 93);
+    }
     // Легкая игра 40 минут: 222 хватает, 111 нет. Просадка от пробы не больше одной за всю игру.
     // spin: одно ядро занято пустым ожиданием, заранее не рассчитать. Потом работы вдвое меньше.
     for (int spin = 0; spin < 2; spin++) {

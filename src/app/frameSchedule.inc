@@ -20,9 +20,9 @@ if (syncFrame != prevSyncFrame) {
 }
 
 // Повышаем частоты при подготовке видимых данных и установке пакетов.
-// Во время FTP-передачи и перед сном сохраняем системные настройки частот.
+// Во время FTP-передачи сохраняем системные настройки частот.
 PowerClocks::Mode prevMode = clocks.mode;
-if (ftp.uploading || webTransfer.receiving || sleepSoon) {
+if (ftp.uploading || webTransfer.receiving) {
     // После восстановления не опрашиваем и не выставляем частоты на каждом кадре.
     if (clocks.mode != PowerClocks::modeUnknown)
         clocks.restore();

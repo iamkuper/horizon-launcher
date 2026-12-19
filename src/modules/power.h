@@ -44,7 +44,8 @@ struct PowerLifecycle {
 
 // Системные таймеры Vita в секундах, 0 - никогда.
 // Приглушением в Horizon управляем сами, поэтому системное отключаем. Свое время автосна ставим
-// в системный таймер: усыпляет приставку всегда система. При запуске игры и выходе возвращаем прежнее.
+// в системный таймер: усыпляет приставку всегда система. В играх оно тоже действует. При выходе из
+// Horizon возвращаем прежнее, а затемнение - и при запуске игры.
 struct SystemPowerTimers {
     Uint32 sleepMs = 0;
 #ifdef __vita__
@@ -82,15 +83,21 @@ struct SystemPowerTimers {
         startupMark("power.system_sleep.set", detail);
         return result >= 0;
     }
-    // Horizon закрыли принудительно: в системе осталось наше время, прежнее лежит в файле.
+    // Запустили игру или Horizon закрыли принудительно: в системе осталось наше время, прежнее в файле.
     void recoverSleep() {
         FILE *f = std::fopen(savedSleepPath, "r");
         if (!f)
             return;
-        int saved = -1;
-        if (std::fscanf(f, "%d", &saved) == 1 && saved >= 0 && saved <= 86400)
-            savedSleep = saved;
+        int saved = -1, chosen = -1, current = -1;
+        const int count = std::fscanf(f, "%d %d", &saved, &chosen);
         std::fclose(f);
+        // Время успели поменять в настройках приставки: оно важнее сохраненного.
+        if (count == 2 && read(sleepCategory, sleepKey, current) && current != chosen) {
+            std::remove(savedSleepPath);
+            return;
+        }
+        if (count >= 1 && saved >= 0 && saved <= 86400)
+            savedSleep = saved;
         returnSleep();
     }
     // seconds 0: системное время без изменений. Повторные вызовы ничего не стоят.
@@ -102,18 +109,16 @@ struct SystemPowerTimers {
             returnSleep();
             return;
         }
-        if (savedSleep < 0) {
-            int current = 0;
-            if (!read(sleepCategory, sleepKey, current))
-                return;
-            FILE *f = std::fopen(savedSleepPath, "w");
-            if (!f)
-                return;
-            const bool written = std::fprintf(f, "%d\n", current) > 0;
-            if (std::fclose(f) != 0 || !written)
-                return;
-            savedSleep = current;
-        }
+        int current = savedSleep;
+        if (current < 0 && !read(sleepCategory, sleepKey, current))
+            return;
+        FILE *f = std::fopen(savedSleepPath, "w");
+        if (!f)
+            return;
+        const bool written = std::fprintf(f, "%d %d\n", current, seconds) > 0;
+        if (std::fclose(f) != 0 || !written)
+            return;
+        savedSleep = current;
         writeSleep(seconds);
         readSleep();
     }

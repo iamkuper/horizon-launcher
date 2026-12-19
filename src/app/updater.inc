@@ -249,14 +249,7 @@ struct UpdaterWork {
 #endif
     static int run(void *raw) {
         auto &work = *static_cast<UpdaterWork *>(raw);
-#ifdef __vita__
-        const bool locked = sceKernelPowerLock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND) >= 0;
-#endif
         work.update();
-#ifdef __vita__
-        if (locked)
-            sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
-#endif
         work.done.store(true);
         return 0;
     }

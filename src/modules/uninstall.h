@@ -22,11 +22,8 @@ struct Uninstaller {
     static int run(void *raw) {
         auto &self = *static_cast<Uninstaller *>(raw);
 #ifdef __vita__
-        bool powerLocked = sceKernelPowerLock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND) >= 0;
         self.ok = UpdateService::runPromoter(
             [&] { return scePromoterUtilityDeletePkg(self.id.c_str()); });
-        if (powerLocked)
-            sceKernelPowerUnlock(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
 #endif
         startupMark(self.ok ? "uninstall.done" : "uninstall.failed", self.id.c_str());
         self.done.store(true);
